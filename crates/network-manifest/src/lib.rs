@@ -123,11 +123,11 @@ pub struct NetworkManifestV1 {
     /// It is the founding key, never "the current key": later epochs and root
     /// versions are anchored elsewhere.
     ///
-    /// 33-byte compressed SEC1 secp256k1 point. Only the encoding is checked,
-    /// here and in the custodian, which compares bytes: a pin that is not a
-    /// curve point matches no candidate.
-    #[serde(deserialize_with = "compressed_secp256k1_point")]
-    pub founding_tx_io_pk: [u8; 33],
+    /// The KEM encapsulation key, opaque here. Only the hex encoding is
+    /// checked, here and in the custodian, which compares bytes: a pin that
+    /// is not a key some root key derives matches no candidate.
+    #[serde(deserialize_with = "hex_bytes")]
+    pub founding_tx_io_pk: Vec<u8>,
 }
 
 /// Execution-layer (reth) identity.
@@ -256,17 +256,13 @@ fn hex_20<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 20], D::Err
     decode_fixed_hex(deserializer)
 }
 
-fn compressed_secp256k1_point<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<[u8; 33], D::Error> {
-    let bytes: [u8; 33] = decode_fixed_hex(deserializer)?;
-    if !matches!(bytes[0], 0x02 | 0x03) {
-        return Err(serde::de::Error::custom(format!(
-            "expected a compressed secp256k1 point (0x02 or 0x03 prefix), got prefix {:#04x}",
-            bytes[0]
-        )));
-    }
-    Ok(bytes)
+fn hex_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    let s = String::deserialize(deserializer)?;
+    let digits = s.strip_prefix("0x").ok_or_else(|| {
+        serde::de::Error::custom(format!("expected 0x-prefixed hex string, got {s:?}"))
+    })?;
+    hex::decode(digits)
+        .map_err(|err| serde::de::Error::custom(format!("expected hex string, got {s:?}: {err}")))
 }
 
 fn decode_fixed_hex<'de, D: Deserializer<'de>, const N: usize>(
@@ -312,9 +308,10 @@ mod tests {
             hex::encode(manifest.measurements.registry),
             "1000000000000000000000000000000000000001"
         );
+        // The key itself is long; pinned by its SHA-256.
         assert_eq!(
-            hex::encode(manifest.founding_tx_io_pk),
-            "03f39b46b20d0f2f9c8d45206d6c1cdf8a3332c7b7b96dad5c1f0d0051585d7329"
+            hex::encode(Sha256::digest(&manifest.founding_tx_io_pk)),
+            "1a0b214e8c1c110cd552a09be475a3fa50e3b80e3ac19bf2eb60fd037177994f"
         );
 
         // Stable vector: sha256sum of the fixture file. Display is the
@@ -322,7 +319,7 @@ mod tests {
         let network_id = NetworkId::from_manifest_bytes(FIXTURE);
         assert_eq!(
             network_id.to_string(),
-            "0x0a6605bd97ed0e355059c052fb0e00323fd98a2b4081fed31f9db094ac06ba8a"
+            "0x848c84f1dd71030c67b51166a46c049c64c4c27698168f9b3701b6ed17c0a546"
         );
     }
 
@@ -366,13 +363,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_founding_tx_io_pk_that_is_not_a_compressed_point() {
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x04{}", "ab".repeat(32)).into());
+    fn rejects_a_founding_tx_io_pk_that_is_not_0x_hex() {
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "ab".repeat(33).into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
 
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x02{}", "ab".repeat(31)).into());
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "0xabc".into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
     }
 

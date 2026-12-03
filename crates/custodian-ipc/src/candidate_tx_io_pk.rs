@@ -1,5 +1,6 @@
 //! The candidate tx_io_pk file: the public `tx_io_pk@0` of the candidate root
-//! key the custodian minted at startup, as its 33 raw bytes (compressed SEC1).
+//! key the custodian minted at startup, as the raw bytes of the encapsulation
+//! key.
 //! The attestation service's founding harvest quotes it, and tdx-init compares
 //! it with the manifest's pin at the config POST.
 //!
@@ -28,9 +29,6 @@ const CANDIDATE_TX_IO_PK_FILE_MODE: u32 = 0o640;
 pub enum CandidateTxIoPkFileError {
     #[error("reading {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
-
-    #[error("{path}: expected 33 bytes, found {len}")]
-    WrongLength { path: PathBuf, len: usize },
 }
 
 /// Delete a previous process's candidate tx_io_pk file. The runtime directory
@@ -45,7 +43,7 @@ pub fn remove_stale(path: &Path) -> io::Result<()> {
 
 /// Write the candidate atomically: to a temporary file beside `path`, then
 /// renamed over it, so a reader never sees a partial file.
-pub fn write(path: &Path, tx_io_pk: &[u8; 33]) -> io::Result<()> {
+pub fn write(path: &Path, tx_io_pk: &[u8]) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     // A tmp file left by a crashed write would fail `create_new`.
     let _ = fs::remove_file(&tmp);
@@ -62,25 +60,15 @@ pub fn write(path: &Path, tx_io_pk: &[u8; 33]) -> io::Result<()> {
 
 /// The candidate's `tx_io_pk@0`, or `None` while the custodian has not
 /// written the file.
-pub fn read(path: &Path) -> Result<Option<[u8; 33]>, CandidateTxIoPkFileError> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(CandidateTxIoPkFileError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-    };
-    let len = bytes.len();
-    bytes
-        .try_into()
-        .map(Some)
-        .map_err(|_| CandidateTxIoPkFileError::WrongLength {
+pub fn read(path: &Path) -> Result<Option<Vec<u8>>, CandidateTxIoPkFileError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(CandidateTxIoPkFileError::Io {
             path: path.to_path_buf(),
-            len,
-        })
+            source,
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -97,7 +85,7 @@ mod tests {
         write(&path, &[0x03; 33]).expect("a restart's re-mint");
 
         assert_eq!(fs::read(&path).expect("read back"), [0x03; 33]);
-        assert_eq!(read(&path).expect("read"), Some([0x03; 33]));
+        assert_eq!(read(&path).expect("read"), Some(vec![0x03; 33]));
         let mode = fs::metadata(&path).expect("stat").permissions().mode();
         assert_eq!(mode & 0o777, CANDIDATE_TX_IO_PK_FILE_MODE);
         assert!(!path.with_extension("tmp").exists());
@@ -112,23 +100,5 @@ mod tests {
         write(&path, &[0x02; 33]).expect("write");
         remove_stale(&path).expect("remove the previous candidate");
         assert_eq!(read(&path).expect("read"), None);
-    }
-
-    #[test]
-    fn rejects_a_candidate_of_the_wrong_length() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("candidate-tx-io-pk");
-
-        for body in [&[][..], &[0x02; 32], &[0x02; 34]] {
-            fs::write(&path, body).expect("write");
-            assert!(
-                matches!(
-                    read(&path),
-                    Err(CandidateTxIoPkFileError::WrongLength { len, .. }) if len == body.len()
-                ),
-                "{} bytes",
-                body.len()
-            );
-        }
     }
 }
