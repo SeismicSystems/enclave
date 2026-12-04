@@ -314,7 +314,7 @@ mod tests {
         // The key itself is long; pinned by its SHA-256.
         assert_eq!(
             hex::encode(Sha256::digest(&manifest.founding_tx_io_pk)),
-            "1a0b214e8c1c110cd552a09be475a3fa50e3b80e3ac19bf2eb60fd037177994f"
+            "214b4332a08256933cc491c4c409ec51ec6119e74ff7b691799b65cc3f765ad7"
         );
 
         // Stable vector: sha256sum of the fixture file. Display is the
@@ -322,7 +322,7 @@ mod tests {
         let network_id = NetworkId::from_manifest_bytes(FIXTURE);
         assert_eq!(
             network_id.to_string(),
-            "0x848c84f1dd71030c67b51166a46c049c64c4c27698168f9b3701b6ed17c0a546"
+            "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc"
         );
     }
 

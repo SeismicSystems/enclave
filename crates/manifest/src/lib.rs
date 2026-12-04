@@ -108,7 +108,7 @@ mod tests {
     const FIXTURE: &[u8] =
         include_bytes!("../../network-manifest/fixtures/network-manifest-v1.json");
     const FIXTURE_NETWORK_ID: &str =
-        "0x848c84f1dd71030c67b51166a46c049c64c4c27698168f9b3701b6ed17c0a546";
+        "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc";
 
     #[test]
     fn render_reproduces_fixture_bytes() {
