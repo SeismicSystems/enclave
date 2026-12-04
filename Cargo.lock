@@ -4832,7 +4832,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -5709,6 +5709,8 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "aws-lc-rs",
+ "aws-lc-sys",
  "hex",
  "hex-literal",
  "hkdf",
@@ -7862,3 +7864,95 @@ name = "zmij"
 version = "1.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa"
+
+[[patch.unused]]
+name = "alloy-evm"
+version = "0.20.1"
+
+[[patch.unused]]
+name = "alloy-op-evm"
+version = "0.20.1"
+
+[[patch.unused]]
+name = "alloy-seismic-evm"
+version = "0.20.1"
+
+[[patch.unused]]
+name = "op-revm"
+version = "10.0.0"
+
+[[patch.unused]]
+name = "revm"
+version = "29.0.0"
+
+[[patch.unused]]
+name = "revm-bytecode"
+version = "6.2.2"
+
+[[patch.unused]]
+name = "revm-context"
+version = "9.0.2"
+
+[[patch.unused]]
+name = "revm-context-interface"
+version = "10.1.0"
+
+[[patch.unused]]
+name = "revm-database"
+version = "7.0.5"
+
+[[patch.unused]]
+name = "revm-database-interface"
+version = "7.0.5"
+
+[[patch.unused]]
+name = "revm-handler"
+version = "10.0.0"
+
+[[patch.unused]]
+name = "revm-inspector"
+version = "10.0.0"
+
+[[patch.unused]]
+name = "revm-interpreter"
+version = "25.0.2"
+
+[[patch.unused]]
+name = "revm-precompile"
+version = "27.0.0"
+
+[[patch.unused]]
+name = "revm-primitives"
+version = "20.2.1"
+
+[[patch.unused]]
+name = "revm-state"
+version = "7.0.5"
+
+[[patch.unused]]
+name = "seismic-alloy-consensus"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-alloy-genesis"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-alloy-network"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-alloy-provider"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-alloy-rpc-types"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-prelude"
+version = "0.0.1"
+
+[[patch.unused]]
+name = "seismic-revm"
+version = "1.0.0"
