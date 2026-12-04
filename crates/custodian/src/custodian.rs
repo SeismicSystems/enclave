@@ -1,8 +1,9 @@
 use anyhow::Result;
 use hkdf::Hkdf;
 use rand::{TryRngCore as _, rngs::OsRng};
+use seismic_crypto::pq::{Kem, TxKem};
 use sha2::Sha256;
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// Salt used during HKDF key derivation for purpose-specific keys.
 const PURPOSE_DERIVE_SALT: &[u8] = b"seismic-purpose-derive-salt";
@@ -39,7 +40,7 @@ impl KeyPurpose {
         match self {
             KeyPurpose::Snapshot => "snapshot",
             KeyPurpose::RngPrecompile => "rng-precompile",
-            KeyPurpose::TxIo => "tx-io",
+            KeyPurpose::TxIo => seismic_crypto::pq::TX_IO_KEM_PURPOSE,
             KeyPurpose::Storage => "storage",
             KeyPurpose::LuksHeaderMac => "luks-header-mac",
         }
@@ -71,7 +72,8 @@ impl Custodian {
 
     /// HKDF-expands the root key into `N` bytes for one purpose and epoch.
     /// Every purpose takes 32 bytes except `RngPrecompile`, whose precompile
-    /// wants 64 bytes of IKM.
+    /// wants 64 bytes of IKM, and `TxIo`, whose KEM key generation takes a
+    /// 64-byte seed.
     ///
     /// Crate-internal, so every purpose has exactly one way out: `get_*` for
     /// the keys a caller holds in memory, and `write_luks_keyfile` for the
@@ -90,19 +92,16 @@ impl Custodian {
         derived
     }
 
-    pub fn get_tx_io_sk(&self, epoch: u64) -> secp256k1::SecretKey {
-        let key: [u8; 32] = self.expand_purpose(KeyPurpose::TxIo, epoch);
-        secp256k1::SecretKey::from_slice(&key)
-            .expect("retrieved secp256k1 secret key should be valid")
+    /// The seed of this epoch's tx-io KEM key pair: the secret key in its
+    /// compact form. Holders expand it with `TxKem::keypair_from_seed`.
+    pub fn get_tx_io_sk(&self, epoch: u64) -> Zeroizing<[u8; 64]> {
+        Zeroizing::new(self.expand_purpose(KeyPurpose::TxIo, epoch))
     }
 
-    /// Retrieves the secp256k1 public key corresponding to the TxIo secret key.
-    pub fn get_tx_io_pk(&self, epoch: u64) -> secp256k1::PublicKey {
-        let key: [u8; 32] = self.expand_purpose(KeyPurpose::TxIo, epoch);
-        let sk = secp256k1::SecretKey::from_slice(&key)
-            .expect("retrieved secp256k1 secret key should be valid");
-
-        secp256k1::PublicKey::from_secret_key(&secp256k1::Secp256k1::new(), &sk)
+    /// Retrieves the encapsulation (public) key corresponding to the TxIo
+    /// secret key.
+    pub fn get_tx_io_pk(&self, epoch: u64) -> Vec<u8> {
+        TxKem::keypair_from_seed(&self.get_tx_io_sk(epoch)).1
     }
 
     /// Derives the 64 bytes of HKDF input key material that seed the RNG
@@ -116,5 +115,24 @@ impl Custodian {
     pub fn get_snapshot_key(&self, epoch: u64) -> aes_gcm::Key<aes_gcm::Aes256Gcm> {
         let key: [u8; 32] = self.expand_purpose(KeyPurpose::Snapshot, epoch);
         key.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
+        let root = [23; 32];
+        let epoch = 7u64;
+        let mut info = b"seismic-purpose-tx-io".to_vec();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        let mut old = [0; 32];
+        Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
+            .expand(&info, &mut old)
+            .unwrap();
+        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        assert_ne!(old.as_slice(), &seed[..32]);
     }
 }

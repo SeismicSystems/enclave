@@ -217,8 +217,9 @@ mod tests {
 
     #[tokio::test]
     async fn new_methods_map_successful_responses() {
-        let (mut client, server) =
-            scripted_client(Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: [2; 33] }));
+        let (mut client, server) = scripted_client(Response::TxIoPublicKey(TxIoPublicKeyBytes {
+            pk: vec![2; 33],
+        }));
         let public_key = client.get_tx_io_public_key(7).await.expect("public key");
         assert_eq!(public_key.pk, [2; 33]);
         assert!(matches!(
@@ -296,7 +297,7 @@ mod tests {
     #[tokio::test]
     async fn unexpected_response_reports_only_its_kind() {
         let (mut client, server) = scripted_client(Response::TxIoSecretKey(TxIoSecretKeyBytes {
-            sk: [0xA5; 32],
+            sk: [0xA5; 64],
         }));
         let error = client
             .get_tx_io_public_key(0)

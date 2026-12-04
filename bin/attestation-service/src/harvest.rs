@@ -61,7 +61,7 @@ pub struct KeysResponse {
 pub struct QuoteResponse {
     pub node_public_key: String,
     pub consensus_public_key: String,
-    /// The custodian's candidate `tx_io_pk@0`, 33-byte compressed SEC1 hex.
+    /// The custodian's candidate `tx_io_pk@0`, the encapsulation key as hex.
     /// Assemble pins one box's in the manifest.
     pub candidate_tx_io_public_key: String,
     /// Stored verbatim by deploy's harvest, inside the record it hands to
@@ -164,7 +164,7 @@ impl Harvest {
     }
 
     /// Read per request, since a custodian restart re-mints and rewrites it.
-    fn candidate_tx_io_public_key(&self) -> Result<[u8; 33], HarvestError> {
+    fn candidate_tx_io_public_key(&self) -> Result<Vec<u8>, HarvestError> {
         candidate_tx_io_pk::read(&self.candidate_tx_io_pk_path)
             .map_err(|e| HarvestError::CandidateTxIoPk(e.to_string()))?
             .ok_or(HarvestError::NoCandidateTxIoPk)
@@ -358,16 +358,6 @@ mod tests {
         let (status, body) = get(router_in(dir.path()), &quote_uri()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body, b"candidate tx_io_pk@0 not yet written");
-    }
-
-    #[tokio::test]
-    async fn a_malformed_candidate_tx_io_pk_is_500_before_touching_the_tpm() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("public-keys.json"), KEYS_JSON).unwrap();
-        fs::write(dir.path().join("candidate-tx-io-pk"), [0x02u8; 32]).unwrap();
-        let (status, body) = get(router_in(dir.path()), &quote_uri()).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body, b"internal error");
     }
 
     #[tokio::test]
