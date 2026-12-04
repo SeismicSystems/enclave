@@ -76,7 +76,7 @@ pub struct FoundingArchive {
     pub consensus_public_key: [u8; 48],
     /// The `tx_io_pk@0` of the node's candidate `root_key`, as the harvest
     /// endpoint served it.
-    pub candidate_tx_io_public_key: [u8; 33],
+    pub candidate_tx_io_public_key: Vec<u8>,
     /// The evidence and everything the verdict on it rested on.
     pub bundle: VerificationBundle,
     /// What that verdict established; a replay has to reproduce it.
@@ -235,7 +235,7 @@ impl From<&FoundingArchive> for ArchivedFoundingV1 {
             harvest_nonce: hex::encode(archive.harvest_nonce),
             node_public_key: hex::encode(archive.node_public_key),
             consensus_public_key: hex::encode(archive.consensus_public_key),
-            candidate_tx_io_public_key: hex::encode(archive.candidate_tx_io_public_key),
+            candidate_tx_io_public_key: hex::encode(&archive.candidate_tx_io_public_key),
             evidence: bundle.evidence.clone(),
             verified_at: bundle.verified_at,
             dcap_collateral: ArchivedCollateral::from(&bundle.dcap_collateral),
@@ -257,10 +257,8 @@ impl TryFrom<ArchivedFoundingV1> for FoundingArchive {
                 "consensus_public_key",
                 &archived.consensus_public_key,
             )?,
-            candidate_tx_io_public_key: decode_hex(
-                "candidate_tx_io_public_key",
-                &archived.candidate_tx_io_public_key,
-            )?,
+            candidate_tx_io_public_key: hex::decode(&archived.candidate_tx_io_public_key)
+                .context("founding archive candidate_tx_io_public_key is not hex")?,
             bundle: VerificationBundle {
                 evidence: archived.evidence,
                 verified_at: archived.verified_at,
@@ -499,7 +497,7 @@ pub fn fabricated_archive() -> FoundingArchive {
         harvest_nonce: [0x5a; 32],
         node_public_key: [0x6b; 32],
         consensus_public_key: [0x7c; 48],
-        candidate_tx_io_public_key: [0x03; 33],
+        candidate_tx_io_public_key: vec![0x03; 33],
         bundle: VerificationBundle {
             evidence: AttestationExchangeMessage::without_attestation(),
             verified_at: FABRICATED_AT,

@@ -902,7 +902,7 @@ mod tests {
             KeyOrigin::Minted => minted("luks-keys"),
             KeyOrigin::Installed => {
                 let minter = minted("minter-luks-keys");
-                let founding_tx_io_pk = Custodian::new([7u8; 32]).get_tx_io_pk(0).serialize();
+                let founding_tx_io_pk = Custodian::new([7u8; 32]).get_tx_io_pk(0);
                 let joiner = CustodianState::new_awaiting_root_key(
                     founding_tx_io_pk,
                     dir.path().join("luks-keys"),

@@ -20,7 +20,6 @@ use jsonrpsee::{
     core::{RpcResult, async_trait},
     server::ServerBuilder,
 };
-use secp256k1::PublicKey;
 use seismic_attestation::{
     AttestationType, NetworkId,
     bindings::{binding64_from_digest32, deploy_verification_binding, tx_io_binding},
@@ -138,8 +137,7 @@ impl AttestationRpcServer for AttestationService {
             .map_err(|error| internal_rpc_error("generating tx-io evidence", error))?;
 
         Ok(TxIoAttestationResponse {
-            tx_io_pk: PublicKey::from_slice(&tx_io_pk.pk)
-                .map_err(|error| internal_rpc_error("decoding tx-io public key", error))?,
+            tx_io_pk: tx_io_pk.pk,
             epoch,
             evidence,
         })
