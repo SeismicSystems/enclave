@@ -18,6 +18,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::{AesKeyDomain, Nonce, aes_decrypt_aead, aes_encrypt_aead, hkdf_aes_key};
 
+/// HKDF purpose for deriving a KEM seed from a network root and epoch.
+pub const TX_IO_KEM_PURPOSE: &str = "tx-io-kem-v1";
+
 /// The scheme that signs transactions.
 pub type TxSignatureScheme = MlDsa65;
 /// The scheme that establishes the calldata-encryption key between a client
@@ -71,16 +74,6 @@ pub trait Kem {
     /// the decapsulation key and the encoded encapsulation key.
     fn keypair_from_seed(seed: &[u8; 64]) -> (Self::DecapsulationKey, Vec<u8>);
 
-    /// Encapsulates to `encapsulation_key` with caller-supplied randomness.
-    /// Returns the ciphertext to send and the shared secret to keep.
-    ///
-    /// The randomness must be secret and never reused across encapsulations
-    /// unless the caller wants the same ciphertext and secret again.
-    fn encapsulate_derand(
-        encapsulation_key: &[u8],
-        randomness: [u8; 32],
-    ) -> anyhow::Result<(Vec<u8>, SharedSecret)>;
-
     /// Recovers the shared secret from `ciphertext`.
     ///
     /// A well-formed ciphertext that was not produced for this key yields an
@@ -92,11 +85,7 @@ pub trait Kem {
     ) -> anyhow::Result<SharedSecret>;
 
     /// Encapsulates to `encapsulation_key` with fresh randomness.
-    fn encapsulate(encapsulation_key: &[u8]) -> anyhow::Result<(Vec<u8>, SharedSecret)> {
-        let mut randomness = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::rng(), &mut randomness);
-        Self::encapsulate_derand(encapsulation_key, randomness)
-    }
+    fn encapsulate(encapsulation_key: &[u8]) -> anyhow::Result<(Vec<u8>, SharedSecret)>;
 }
 
 /// The 32-byte secret both sides of a [`Kem`] exchange end up with.
@@ -292,9 +281,6 @@ mod tests {
         let (ct2, secret2) = TxKem::encapsulate(&ek).unwrap();
         assert_ne!(ct, ct2, "fresh randomness per encapsulation");
         assert_ne!(client_secret, secret2);
-
-        let derand = TxKem::encapsulate_derand(&ek, [9u8; 32]).unwrap();
-        assert_eq!(derand, TxKem::encapsulate_derand(&ek, [9u8; 32]).unwrap());
     }
 
     #[test]

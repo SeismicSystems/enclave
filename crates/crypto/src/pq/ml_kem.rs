@@ -1,9 +1,6 @@
 //! ML-KEM-768 (FIPS 203, security category 3), backed by AWS-LC.
 //!
-//! `aws-lc-rs` has no safe API for the two deterministic operations this scheme needs: deriving
-//! a key pair from a seed (every TEE derives the same tx-io key from the shared root key) and
-//! encapsulating with caller-supplied randomness. Those two go through the AWS-LC C API directly,
-//! in [`ffi`]; everything else uses the safe API.
+//! Only deterministic key generation from the shared network seed needs the C API.
 
 use anyhow::anyhow;
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
@@ -38,25 +35,7 @@ impl Kem for MlKem768 {
     type DecapsulationKey = MlKem768DecapsulationKey;
 
     fn keypair_from_seed(seed: &[u8; 64]) -> (Self::DecapsulationKey, Vec<u8>) {
-        let (decapsulation_key, encapsulation_key) =
-            ffi::keypair_from_seed(seed).expect("ML-KEM key generation from a 64-byte seed");
-        (
-            MlKem768DecapsulationKey(decapsulation_key),
-            encapsulation_key,
-        )
-    }
-
-    fn encapsulate_derand(
-        encapsulation_key: &[u8],
-        randomness: [u8; 32],
-    ) -> anyhow::Result<(Vec<u8>, SharedSecret)> {
-        // Parses the key and applies the FIPS 203 section 7.2 input check, which rejects
-        // coefficients that are not reduced.
-        EncapsulationKey::new(&ML_KEM_768, encapsulation_key)
-            .map_err(|_| anyhow!("invalid encapsulation key"))?;
-        let (ciphertext, secret) = ffi::encapsulate_derand(encapsulation_key, &randomness)
-            .ok_or_else(|| anyhow!("ML-KEM encapsulation failed"))?;
-        Ok((ciphertext, SharedSecret::from_bytes(secret)))
+        ffi::keypair_from_seed(seed).expect("ML-KEM key generation from a 64-byte seed")
     }
 
     fn encapsulate(encapsulation_key: &[u8]) -> anyhow::Result<(Vec<u8>, SharedSecret)> {

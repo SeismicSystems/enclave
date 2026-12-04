@@ -62,8 +62,8 @@ anyhow = "1.0"
 # changes on top of flashbots/attested-tls main. Goal is to upstream everything and
 # eventually revert back to flashbots' attested-tls however.
 attestation = { git = "https://github.com/SeismicSystems/attested-tls", rev = "dea9bf8310c5f961c4f26c4ea136aa5b57529427" }
-# Post-quantum backend of seismic-crypto. aws-lc-sys is needed directly for the two
-# deterministic ML-KEM operations aws-lc-rs does not expose; keep it at the version
+# Post-quantum backend of seismic-crypto. aws-lc-sys is needed directly for
+# deterministic ML-KEM key generation, which aws-lc-rs does not expose; keep it at the version
 # aws-lc-rs uses.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 aws-lc-sys = { version = "0.47", default-features = false, features = ["all-bindings"] }

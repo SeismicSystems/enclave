@@ -40,7 +40,7 @@ impl KeyPurpose {
         match self {
             KeyPurpose::Snapshot => "snapshot",
             KeyPurpose::RngPrecompile => "rng-precompile",
-            KeyPurpose::TxIo => "tx-io",
+            KeyPurpose::TxIo => seismic_crypto::pq::TX_IO_KEM_PURPOSE,
             KeyPurpose::Storage => "storage",
             KeyPurpose::LuksHeaderMac => "luks-header-mac",
         }
@@ -115,5 +115,24 @@ impl Custodian {
     pub fn get_snapshot_key(&self, epoch: u64) -> aes_gcm::Key<aes_gcm::Aes256Gcm> {
         let key: [u8; 32] = self.expand_purpose(KeyPurpose::Snapshot, epoch);
         key.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
+        let root = [23; 32];
+        let epoch = 7u64;
+        let mut info = b"seismic-purpose-tx-io".to_vec();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        let mut old = [0; 32];
+        Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
+            .expand(&info, &mut old)
+            .unwrap();
+        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        assert_ne!(old.as_slice(), &seed[..32]);
     }
 }

@@ -261,6 +261,9 @@ fn hex_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::E
     let digits = s.strip_prefix("0x").ok_or_else(|| {
         serde::de::Error::custom(format!("expected 0x-prefixed hex string, got {s:?}"))
     })?;
+    if digits.is_empty() {
+        return Err(serde::de::Error::custom("empty founding tx-io public key"));
+    }
     hex::decode(digits)
         .map_err(|err| serde::de::Error::custom(format!("expected hex string, got {s:?}: {err}")))
 }

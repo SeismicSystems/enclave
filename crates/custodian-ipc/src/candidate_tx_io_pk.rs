@@ -44,6 +44,12 @@ pub fn remove_stale(path: &Path) -> io::Result<()> {
 /// Write the candidate atomically: to a temporary file beside `path`, then
 /// renamed over it, so a reader never sees a partial file.
 pub fn write(path: &Path, tx_io_pk: &[u8]) -> io::Result<()> {
+    if tx_io_pk.is_empty() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "empty candidate tx-io public key",
+        ));
+    }
     let tmp = path.with_extension("tmp");
     // A tmp file left by a crashed write would fail `create_new`.
     let _ = fs::remove_file(&tmp);
@@ -62,6 +68,10 @@ pub fn write(path: &Path, tx_io_pk: &[u8]) -> io::Result<()> {
 /// written the file.
 pub fn read(path: &Path) -> Result<Option<Vec<u8>>, CandidateTxIoPkFileError> {
     match fs::read(path) {
+        Ok(bytes) if bytes.is_empty() => Err(CandidateTxIoPkFileError::Io {
+            path: path.to_owned(),
+            source: io::Error::new(ErrorKind::InvalidData, "empty candidate tx-io public key"),
+        }),
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(source) => Err(CandidateTxIoPkFileError::Io {

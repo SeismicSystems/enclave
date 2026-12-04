@@ -66,6 +66,9 @@ impl SignatureScheme for MlDsa65 {
     }
 
     fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
+        if public_key.len() != Self::PUBLIC_KEY_LEN || signature.len() != Self::SIGNATURE_LEN {
+            return false;
+        }
         UnparsedPublicKey::new(&ML_DSA_65, public_key)
             .verify(message, signature)
             .is_ok()
