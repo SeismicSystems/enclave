@@ -16,6 +16,8 @@ use sha2::digest::{consts::U12, generic_array::GenericArray};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
+pub mod pq;
+
 pub const AESGCM_NONCE_SIZE: usize = 12; // Size of AES-GCM nonce in bytes
 
 /// The intermediate type to represent a nonce in the enclave
@@ -211,7 +213,15 @@ pub fn derive_aes_key(
     shared_secret: &SharedSecret,
     domain: AesKeyDomain,
 ) -> Result<Key<Aes256Gcm>, hkdf::InvalidLength> {
-    let hk = Hkdf::<Sha256>::new(None, &shared_secret.secret_bytes());
+    hkdf_aes_key(&shared_secret.secret_bytes(), domain)
+}
+
+/// HKDF-SHA256 from any shared secret to a domain-separated AES-256 key.
+pub(crate) fn hkdf_aes_key(
+    shared_secret: &[u8],
+    domain: AesKeyDomain,
+) -> Result<Key<Aes256Gcm>, hkdf::InvalidLength> {
+    let hk = Hkdf::<Sha256>::new(None, shared_secret);
     let mut okm = [0u8; 32];
     hk.expand(domain.hkdf_info(), &mut okm)?;
     Ok(*Key::<Aes256Gcm>::from_slice(&okm))
