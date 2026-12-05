@@ -12,7 +12,7 @@
 use crate::error::IpcError;
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{Read, Write};
-use zeroize::Zeroize as _;
+use zeroize::Zeroizing;
 
 /// Size of the frame header (big-endian u32 body length).
 pub(crate) const FRAME_HEADER_LEN: usize = 4;
@@ -20,6 +20,10 @@ pub(crate) const FRAME_HEADER_LEN: usize = 4;
 /// Upper bound on a frame body, enforced on both sides. Generous: the largest
 /// legitimate message (a wrapped-root-key response) is well under 1 KiB.
 pub const MAX_FRAME_BODY_LEN: usize = 64 * 1024;
+
+/// Size of the CBOR decoder's scratch buffer: what `ciborium::de::from_reader`
+/// allocates internally, so decoding accepts exactly the same messages.
+const DECODE_SCRATCH_LEN: usize = 4096;
 
 /// Blocking read of one frame. `Ok(None)` means the peer closed the stream
 /// before starting a frame (normal end of connection); EOF *inside* a frame
@@ -35,12 +39,9 @@ where
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e.into()),
     }
-    let mut body = vec![0u8; decode_header(header)?];
+    let mut body = Zeroizing::new(vec![0u8; decode_header(header)?]);
     reader.read_exact(&mut body)?;
-    let decoded = decode_body(&body);
-    // Frames can carry key material; scrub the transport copy either way.
-    body.zeroize();
-    decoded.map(Some)
+    decode_body(&body).map(Some)
 }
 
 /// Blocking write of one frame (length prefix + CBOR body) and flush.
@@ -49,9 +50,8 @@ where
     W: Write,
     T: Serialize,
 {
-    let mut frame = encode_frame(message)?;
+    let frame = encode_frame(message)?;
     let result = writer.write_all(&frame).and_then(|()| writer.flush());
-    frame.zeroize();
     result.map_err(IpcError::Io)
 }
 
@@ -70,11 +70,9 @@ where
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e.into()),
     }
-    let mut body = vec![0u8; decode_header(header)?];
+    let mut body = Zeroizing::new(vec![0u8; decode_header(header)?]);
     reader.read_exact(&mut body).await?;
-    let decoded = decode_body(&body);
-    body.zeroize();
-    decoded.map(Some)
+    decode_body(&body).map(Some)
 }
 
 /// Async write of one frame; same semantics as [`write_frame_blocking`].
@@ -86,37 +84,36 @@ where
 {
     use tokio::io::AsyncWriteExt as _;
 
-    let mut frame = encode_frame(message)?;
-    let result = async {
-        writer.write_all(&frame).await?;
-        writer.flush().await
-    }
-    .await;
-    frame.zeroize();
-    result.map_err(IpcError::Io)
+    let frame = encode_frame(message)?;
+    writer.write_all(&frame).await?;
+    writer.flush().await.map_err(IpcError::Io)
 }
 
 /// Encode one message into a complete wire frame (header + CBOR body).
 ///
-/// The returned buffer may carry key material; callers must zeroize it after
-/// writing, as the write helpers do.
-pub(crate) fn encode_frame<T: Serialize>(message: &T) -> Result<Vec<u8>, IpcError> {
+/// The returned buffer may carry key material; the owning buffer scrubs it on drop.
+pub(crate) fn encode_frame<T: Serialize>(message: &T) -> Result<Zeroizing<Vec<u8>>, IpcError> {
     // Reserve the whole frame bound up front and serialize straight after the
     // header, so any in-bounds message is one allocation and the secret bytes
     // exist in one place — a realloc would strand an unzeroized copy in freed
     // memory. The calls are rare enough (single-digit per process lifetime)
     // that always reserving MAX_FRAME_BODY_LEN costs nothing.
-    let mut frame = Vec::with_capacity(FRAME_HEADER_LEN + MAX_FRAME_BODY_LEN);
-    frame.resize(FRAME_HEADER_LEN, 0);
-    if let Err(e) = ciborium::ser::into_writer(message, &mut frame) {
-        frame.zeroize();
-        return Err(IpcError::Encode(format!("{e}")));
+    let mut frame = Zeroizing::new(vec![0u8; FRAME_HEADER_LEN + MAX_FRAME_BODY_LEN]);
+    let mut dest = &mut frame[FRAME_HEADER_LEN..];
+    if let Err(error) = ciborium::ser::into_writer(message, &mut dest) {
+        return Err(
+            if matches!(error, ciborium::ser::Error::Io(ref e) if e.kind() == std::io::ErrorKind::WriteZero)
+            {
+                IpcError::FrameTooLarge {
+                    len: MAX_FRAME_BODY_LEN + 1,
+                }
+            } else {
+                IpcError::Encode(error.to_string())
+            },
+        );
     }
-    let body_len = frame.len() - FRAME_HEADER_LEN;
-    if body_len > MAX_FRAME_BODY_LEN {
-        frame.zeroize();
-        return Err(IpcError::FrameTooLarge { len: body_len });
-    }
+    let body_len = MAX_FRAME_BODY_LEN - dest.len();
+    frame.truncate(FRAME_HEADER_LEN + body_len);
     frame[..FRAME_HEADER_LEN].copy_from_slice(&(body_len as u32).to_be_bytes());
     Ok(frame)
 }
@@ -134,7 +131,13 @@ pub(crate) fn decode_header(header: [u8; FRAME_HEADER_LEN]) -> Result<usize, Ipc
 /// Decode one frame body. The buffer may carry key material; callers must
 /// zeroize it afterwards, as the read helpers do.
 pub(crate) fn decode_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, IpcError> {
-    ciborium::de::from_reader(body).map_err(|e| IpcError::Decode(format!("{e}")))
+    // ciborium copies every byte and text string through a scratch buffer on
+    // its way to the visitor, so the scratch ends up holding decoded key
+    // material. `from_reader` keeps that buffer on its own stack and never
+    // wipes it; supply one that is zeroized on drop instead.
+    let mut scratch = Zeroizing::new([0u8; DECODE_SCRATCH_LEN]);
+    ciborium::de::from_reader_with_buffer(body, scratch.as_mut_slice())
+        .map_err(|e| IpcError::Decode(format!("{e}")))
 }
 
 #[cfg(test)]
