@@ -14,7 +14,7 @@ use std::str::FromStr;
 use rand::RngCore;
 use sha2::digest::{consts::U12, generic_array::GenericArray};
 use subtle::ConstantTimeEq;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub mod pq;
 
@@ -222,9 +222,11 @@ pub(crate) fn hkdf_aes_key(
     domain: AesKeyDomain,
 ) -> Result<Key<Aes256Gcm>, hkdf::InvalidLength> {
     let hk = Hkdf::<Sha256>::new(None, shared_secret);
-    let mut okm = [0u8; 32];
-    hk.expand(domain.hkdf_info(), &mut okm)?;
-    Ok(*Key::<Aes256Gcm>::from_slice(&okm))
+    // The output keying material is the AES key itself: wipe this copy on
+    // every exit, including the `?` below.
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(domain.hkdf_info(), okm.as_mut_slice())?;
+    Ok(*Key::<Aes256Gcm>::from_slice(okm.as_slice()))
 }
 
 /// The well-known tx-io keypair for transaction encryption on networks
@@ -236,6 +238,7 @@ pub(crate) fn hkdf_aes_key(
 /// public repository and provide no confidentiality against anyone who reads
 /// the source; their only property is that every node and client agrees on
 /// them.
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
 pub fn well_known_tx_io_keypair() -> secp256k1::Keypair {
     let sk = secp256k1::SecretKey::from_str(
         "311d54d3bf8359c70827122a44a7b4458733adce3c51c6b59d9acfce85e07505",
@@ -308,6 +311,7 @@ pub fn well_known_rng_ikm() -> RngIkm {
 
 /// Encrypts the provided data using AEAD with a domain-separated AES key
 /// derived from the provided public key and the provided private key.
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
 pub fn ecdh_encrypt_aead(
     pk: &PublicKey,
     sk: &SecretKey,
@@ -325,6 +329,7 @@ pub fn ecdh_encrypt_aead(
 
 /// Decrypts the provided data using AEAD with a domain-separated AES key
 /// derived from the provided public key and the provided private key.
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
 pub fn ecdh_decrypt_aead(
     pk: &PublicKey,
     sk: &SecretKey,
@@ -347,6 +352,7 @@ mod tests {
     /// The published public half must never drift: clients on running
     /// networks encrypt to it.
     #[test]
+    #[allow(deprecated)]
     fn well_known_tx_io_pk_is_frozen() {
         assert_eq!(
             well_known_tx_io_keypair().public_key(),
@@ -485,6 +491,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn request_and_response_keys_are_distinct() {
         let keypair = well_known_tx_io_keypair();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
@@ -504,6 +511,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ciphertext_cannot_be_opened_in_the_other_direction() {
         let keypair = well_known_tx_io_keypair();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
