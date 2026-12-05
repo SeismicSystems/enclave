@@ -3,7 +3,8 @@ use hkdf::Hkdf;
 use rand::{TryRngCore as _, rngs::OsRng};
 use seismic_crypto::pq::{Kem, TxKem};
 use sha2::Sha256;
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use subtle::ConstantTimeEq;
+use zeroize::ZeroizeOnDrop;
 
 /// Salt used during HKDF key derivation for purpose-specific keys.
 const PURPOSE_DERIVE_SALT: &[u8] = b"seismic-purpose-derive-salt";
@@ -16,6 +17,37 @@ const PREFIX: &str = "seismic-purpose";
 #[derive(ZeroizeOnDrop)]
 pub struct Custodian {
     pub(crate) root_key: [u8; 32],
+}
+
+/// The seed of a tx-io KEM key pair: the secret key in its compact form, which
+/// `TxKem::keypair_from_seed` expands into the pair.
+///
+/// Modelled on [`seismic_crypto::RngIkm`]: zeroized on drop, `Debug` is
+/// redacted so a stray `{:?}` cannot log the seed, and `==` is constant-time.
+#[derive(ZeroizeOnDrop)]
+pub struct TxIoSeed([u8; Self::LEN]);
+
+impl TxIoSeed {
+    /// Length of the seed in bytes.
+    pub const LEN: usize = 64;
+
+    pub const fn as_bytes(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+}
+
+impl PartialEq for TxIoSeed {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ct_eq(&other.0).into()
+    }
+}
+
+impl Eq for TxIoSeed {}
+
+impl std::fmt::Debug for TxIoSeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TxIoSeed(<redacted>)")
+    }
 }
 
 /// Enum representing the intended usage ("purpose") of a derived key.
@@ -83,25 +115,35 @@ impl Custodian {
         purpose: KeyPurpose,
         epoch: u64,
     ) -> [u8; N] {
+        let mut derived = [0u8; N];
+        self.expand_purpose_into(purpose, epoch, &mut derived);
+        derived
+    }
+
+    /// [`expand_purpose`](Self::expand_purpose) into a buffer the caller
+    /// owns, for a key whose holder wipes itself on drop: the bytes go
+    /// straight into the holder rather than first into a plain array that
+    /// nothing wipes.
+    fn expand_purpose_into(&self, purpose: KeyPurpose, epoch: u64, derived: &mut [u8]) {
         let hk = Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &self.root_key);
         let mut info = purpose.domain_separator();
         info.extend_from_slice(&epoch.to_be_bytes());
-        let mut derived = [0u8; N];
-        hk.expand(&info, &mut derived)
-            .expect("N is far below HKDF-SHA256's 255 * 32 byte output limit");
-        derived
+        hk.expand(&info, derived)
+            .expect("the length is far below HKDF-SHA256's 255 * 32 byte output limit");
     }
 
     /// The seed of this epoch's tx-io KEM key pair: the secret key in its
     /// compact form. Holders expand it with `TxKem::keypair_from_seed`.
-    pub fn get_tx_io_sk(&self, epoch: u64) -> Zeroizing<[u8; 64]> {
-        Zeroizing::new(self.expand_purpose(KeyPurpose::TxIo, epoch))
+    pub fn get_tx_io_sk(&self, epoch: u64) -> TxIoSeed {
+        let mut seed = TxIoSeed([0u8; TxIoSeed::LEN]);
+        self.expand_purpose_into(KeyPurpose::TxIo, epoch, &mut seed.0);
+        seed
     }
 
     /// Retrieves the encapsulation (public) key corresponding to the TxIo
     /// secret key.
     pub fn get_tx_io_pk(&self, epoch: u64) -> Vec<u8> {
-        TxKem::keypair_from_seed(&self.get_tx_io_sk(epoch)).1
+        TxKem::keypair_from_seed(self.get_tx_io_sk(epoch).as_bytes()).1
     }
 
     /// Derives the 64 bytes of HKDF input key material that seed the RNG
@@ -133,6 +175,19 @@ mod tests {
             .expand(&info, &mut old)
             .unwrap();
         let seed = Custodian::new(root).get_tx_io_sk(epoch);
-        assert_ne!(old.as_slice(), &seed[..32]);
+        assert_ne!(old.as_slice(), &seed.as_bytes()[..32]);
+    }
+
+    #[test]
+    fn tx_io_seed_debug_is_redacted_and_eq_compares_every_byte() {
+        let custodian = Custodian::new([23; 32]);
+        let seed = custodian.get_tx_io_sk(0);
+        assert_eq!(format!("{seed:?}"), "TxIoSeed(<redacted>)");
+
+        assert_eq!(seed, custodian.get_tx_io_sk(0));
+        assert_ne!(seed, custodian.get_tx_io_sk(1));
+        let mut last_byte_flipped = custodian.get_tx_io_sk(0);
+        last_byte_flipped.0[TxIoSeed::LEN - 1] ^= 1;
+        assert_ne!(seed, last_byte_flipped);
     }
 }

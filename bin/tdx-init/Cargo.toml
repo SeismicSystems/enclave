@@ -13,6 +13,7 @@ description = "Boot-time node initialization: receives node config over HTTP and
 workspace = true
 
 [dependencies]
+seismic-crypto.workspace = true
 seismic-custodian-ipc.workspace = true
 tdx-init-config.workspace = true
 
