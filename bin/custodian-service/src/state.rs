@@ -29,9 +29,10 @@
 //! state is held here, next to the key, so the only way to reset it is to lose
 //! the key.
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use rand::{TryRngCore as _, rngs::OsRng};
 use secp256k1::PublicKey;
+use seismic_crypto::pq::{Kem, TxKem};
 use seismic_custodian::{Custodian, EphemeralKeypair, unwrap_root_key};
 use seismic_custodian_ipc::{AdmittedOn, AttemptId};
 use seismic_network_manifest::NetworkManifestV1;
@@ -113,8 +114,9 @@ pub enum CreateAttemptOutcome {
         requester_eph_pk: [u8; 33],
     },
     RootKeyAlreadyPresent,
-    /// The candidate could not be resolved: the manifest is missing or does
-    /// not parse. The candidate is kept, so a later call can resolve it.
+    /// The candidate could not be resolved: the manifest is missing, does
+    /// not parse, or pins a key of the wrong width. The candidate is kept, so
+    /// a later call can resolve it.
     ManifestUnreadable(anyhow::Error),
     /// The manifest pins the candidate, but the LUKS keyfile write failed.
     /// The candidate is kept, so a later call can retry the write.
@@ -378,11 +380,24 @@ impl CustodianState {
 /// The manifest's pin on `root_key`, read from the bytes tdx-init wrote.
 /// tdx-init validated them at POST time; the strict parse here is what lets
 /// this process rely on nothing but the file.
+///
+/// The schema keeps the pin opaque, so its width is checked here. A pin of any
+/// other width (a pre-KEM 33-byte secp256k1 key, a truncated value) equals no
+/// candidate and no installed key: without this check every founder would
+/// silently discard its candidate and wait for a root key that nobody holds.
 fn read_founding_tx_io_pk(manifest_path: &Path) -> Result<Vec<u8>> {
     let bytes = std::fs::read(manifest_path)
         .with_context(|| format!("reading the network manifest {}", manifest_path.display()))?;
     let manifest = NetworkManifestV1::from_json_bytes(&bytes)
         .with_context(|| format!("parsing the network manifest {}", manifest_path.display()))?;
+    ensure!(
+        manifest.founding_tx_io_pk.len() == TxKem::ENCAPSULATION_KEY_LEN,
+        "the network manifest {} pins a founding_tx_io_pk of {} bytes, but a tx-io \
+         encapsulation key is {} bytes: no root key derives it",
+        manifest_path.display(),
+        manifest.founding_tx_io_pk.len(),
+        TxKem::ENCAPSULATION_KEY_LEN,
+    );
     Ok(manifest.founding_tx_io_pk)
 }
 
@@ -671,6 +686,46 @@ mod tests {
     fn the_fixture_manifest_pins_the_test_root_key() {
         let manifest = NetworkManifestV1::from_json_bytes(MANIFEST).expect("fixture parses");
         assert_eq!(manifest.founding_tx_io_pk, fixture_founding_tx_io_pk());
+    }
+
+    /// A pre-KEM manifest pins a 33-byte secp256k1 point, which still parses.
+    /// It must not resolve the candidate (to "not pinned", discarding it):
+    /// the custodian reports the manifest and keeps the candidate.
+    #[test]
+    fn a_pin_of_the_wrong_width_is_reported_and_keeps_the_candidate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = configured_candidate(ROOT_KEY, dir.path());
+        let manifest_path = dir.path().join("network-manifest.json");
+        let pinned = hex::encode(fixture_founding_tx_io_pk());
+        let fixture = std::str::from_utf8(MANIFEST).expect("fixture is UTF-8");
+        assert!(fixture.contains(&pinned));
+
+        for wrong in [
+            format!("03{}", "ab".repeat(32)),
+            pinned[..pinned.len() - 2].to_string(),
+            format!("{pinned}00"),
+        ] {
+            std::fs::write(&manifest_path, fixture.replace(&pinned, &wrong)).unwrap();
+            let CreateAttemptOutcome::ManifestUnreadable(error) = state.create_bootstrap_attempt()
+            else {
+                panic!(
+                    "a {}-byte pin must not resolve the candidate",
+                    wrong.len() / 2
+                );
+            };
+            let message = format!("{error:#}");
+            assert!(
+                message.contains(&format!("founding_tx_io_pk of {} bytes", wrong.len() / 2)),
+                "{message}"
+            );
+        }
+
+        // Still a candidate: the corrected manifest resolves it.
+        std::fs::write(&manifest_path, MANIFEST).unwrap();
+        assert!(matches!(
+            state.create_bootstrap_attempt(),
+            CreateAttemptOutcome::RootKeyAlreadyPresent
+        ));
     }
 
     #[test]

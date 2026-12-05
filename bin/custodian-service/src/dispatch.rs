@@ -26,7 +26,7 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::GetTxIoSecretKey { epoch } => state
             .with_custodian(|custodian| {
                 Response::TxIoSecretKey(TxIoSecretKeyBytes {
-                    sk: *custodian.get_tx_io_sk(epoch),
+                    sk: *custodian.get_tx_io_sk(epoch).as_bytes(),
                 })
             })
             .unwrap_or(Response::RootKeyAbsent),
@@ -213,7 +213,7 @@ mod tests {
         else {
             panic!("expected tx-io secret key");
         };
-        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0));
+        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0).as_bytes());
 
         let Response::TxIoPublicKey(tx_io_public) =
             dispatch(&state, Request::GetTxIoPublicKey { epoch: 0 })
@@ -302,7 +302,10 @@ mod tests {
         else {
             panic!("expected tx-io secret key");
         };
-        assert_eq!(joiner_keys.sk, *Custodian::new(ROOT_KEY).get_tx_io_sk(0));
+        assert_eq!(
+            joiner_keys.sk,
+            *Custodian::new(ROOT_KEY).get_tx_io_sk(0).as_bytes()
+        );
 
         // ...and wrote the LUKS keyfile on install: 64 bytes, mode 0400.
         let metadata = std::fs::metadata(&joiner_luks).expect("keyfile written");
