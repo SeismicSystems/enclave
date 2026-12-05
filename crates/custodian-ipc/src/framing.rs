@@ -21,6 +21,10 @@ pub(crate) const FRAME_HEADER_LEN: usize = 4;
 /// legitimate message (a wrapped-root-key response) is well under 1 KiB.
 pub const MAX_FRAME_BODY_LEN: usize = 64 * 1024;
 
+/// Size of the CBOR decoder's scratch buffer: what `ciborium::de::from_reader`
+/// allocates internally, so decoding accepts exactly the same messages.
+const DECODE_SCRATCH_LEN: usize = 4096;
+
 /// Blocking read of one frame. `Ok(None)` means the peer closed the stream
 /// before starting a frame (normal end of connection); EOF *inside* a frame
 /// is an error.
@@ -127,7 +131,13 @@ pub(crate) fn decode_header(header: [u8; FRAME_HEADER_LEN]) -> Result<usize, Ipc
 /// Decode one frame body. The buffer may carry key material; callers must
 /// zeroize it afterwards, as the read helpers do.
 pub(crate) fn decode_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, IpcError> {
-    ciborium::de::from_reader(body).map_err(|e| IpcError::Decode(format!("{e}")))
+    // ciborium copies every byte and text string through a scratch buffer on
+    // its way to the visitor, so the scratch ends up holding decoded key
+    // material. `from_reader` keeps that buffer on its own stack and never
+    // wipes it; supply one that is zeroized on drop instead.
+    let mut scratch = Zeroizing::new([0u8; DECODE_SCRATCH_LEN]);
+    ciborium::de::from_reader_with_buffer(body, scratch.as_mut_slice())
+        .map_err(|e| IpcError::Decode(format!("{e}")))
 }
 
 #[cfg(test)]
