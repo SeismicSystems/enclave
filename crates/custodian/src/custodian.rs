@@ -1,7 +1,9 @@
 use anyhow::Result;
 use hkdf::Hkdf;
 use rand::{TryRngCore as _, rngs::OsRng};
+use seismic_crypto::pq::{Kem, TxKem};
 use sha2::Sha256;
+use subtle::ConstantTimeEq;
 use zeroize::ZeroizeOnDrop;
 
 /// Salt used during HKDF key derivation for purpose-specific keys.
@@ -15,6 +17,37 @@ const PREFIX: &str = "seismic-purpose";
 #[derive(ZeroizeOnDrop)]
 pub struct Custodian {
     pub(crate) root_key: [u8; 32],
+}
+
+/// The seed of a tx-io KEM key pair: the secret key in its compact form, which
+/// `TxKem::keypair_from_seed` expands into the pair.
+///
+/// Modelled on [`seismic_crypto::RngIkm`]: zeroized on drop, `Debug` is
+/// redacted so a stray `{:?}` cannot log the seed, and `==` is constant-time.
+#[derive(ZeroizeOnDrop)]
+pub struct TxIoSeed([u8; Self::LEN]);
+
+impl TxIoSeed {
+    /// Length of the seed in bytes.
+    pub const LEN: usize = 64;
+
+    pub const fn as_bytes(&self) -> &[u8; Self::LEN] {
+        &self.0
+    }
+}
+
+impl PartialEq for TxIoSeed {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ct_eq(&other.0).into()
+    }
+}
+
+impl Eq for TxIoSeed {}
+
+impl std::fmt::Debug for TxIoSeed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TxIoSeed(<redacted>)")
+    }
 }
 
 /// Enum representing the intended usage ("purpose") of a derived key.
@@ -39,7 +72,7 @@ impl KeyPurpose {
         match self {
             KeyPurpose::Snapshot => "snapshot",
             KeyPurpose::RngPrecompile => "rng-precompile",
-            KeyPurpose::TxIo => "tx-io",
+            KeyPurpose::TxIo => seismic_crypto::pq::TX_IO_KEM_PURPOSE,
             KeyPurpose::Storage => "storage",
             KeyPurpose::LuksHeaderMac => "luks-header-mac",
         }
@@ -71,7 +104,8 @@ impl Custodian {
 
     /// HKDF-expands the root key into `N` bytes for one purpose and epoch.
     /// Every purpose takes 32 bytes except `RngPrecompile`, whose precompile
-    /// wants 64 bytes of IKM.
+    /// wants 64 bytes of IKM, and `TxIo`, whose KEM key generation takes a
+    /// 64-byte seed.
     ///
     /// Crate-internal, so every purpose has exactly one way out: `get_*` for
     /// the keys a caller holds in memory, and `write_luks_keyfile` for the
@@ -81,28 +115,35 @@ impl Custodian {
         purpose: KeyPurpose,
         epoch: u64,
     ) -> [u8; N] {
-        let hk = Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &self.root_key);
-        let mut info = purpose.domain_separator();
-        info.extend_from_slice(&epoch.to_be_bytes());
         let mut derived = [0u8; N];
-        hk.expand(&info, &mut derived)
-            .expect("N is far below HKDF-SHA256's 255 * 32 byte output limit");
+        self.expand_purpose_into(purpose, epoch, &mut derived);
         derived
     }
 
-    pub fn get_tx_io_sk(&self, epoch: u64) -> secp256k1::SecretKey {
-        let key: [u8; 32] = self.expand_purpose(KeyPurpose::TxIo, epoch);
-        secp256k1::SecretKey::from_slice(&key)
-            .expect("retrieved secp256k1 secret key should be valid")
+    /// [`expand_purpose`](Self::expand_purpose) into a buffer the caller
+    /// owns, for a key whose holder wipes itself on drop: the bytes go
+    /// straight into the holder rather than first into a plain array that
+    /// nothing wipes.
+    fn expand_purpose_into(&self, purpose: KeyPurpose, epoch: u64, derived: &mut [u8]) {
+        let hk = Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &self.root_key);
+        let mut info = purpose.domain_separator();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        hk.expand(&info, derived)
+            .expect("the length is far below HKDF-SHA256's 255 * 32 byte output limit");
     }
 
-    /// Retrieves the secp256k1 public key corresponding to the TxIo secret key.
-    pub fn get_tx_io_pk(&self, epoch: u64) -> secp256k1::PublicKey {
-        let key: [u8; 32] = self.expand_purpose(KeyPurpose::TxIo, epoch);
-        let sk = secp256k1::SecretKey::from_slice(&key)
-            .expect("retrieved secp256k1 secret key should be valid");
+    /// The seed of this epoch's tx-io KEM key pair: the secret key in its
+    /// compact form. Holders expand it with `TxKem::keypair_from_seed`.
+    pub fn get_tx_io_sk(&self, epoch: u64) -> TxIoSeed {
+        let mut seed = TxIoSeed([0u8; TxIoSeed::LEN]);
+        self.expand_purpose_into(KeyPurpose::TxIo, epoch, &mut seed.0);
+        seed
+    }
 
-        secp256k1::PublicKey::from_secret_key(&secp256k1::Secp256k1::new(), &sk)
+    /// Retrieves the encapsulation (public) key corresponding to the TxIo
+    /// secret key.
+    pub fn get_tx_io_pk(&self, epoch: u64) -> Vec<u8> {
+        TxKem::keypair_from_seed(self.get_tx_io_sk(epoch).as_bytes()).1
     }
 
     /// Derives the 64 bytes of HKDF input key material that seed the RNG
@@ -116,5 +157,37 @@ impl Custodian {
     pub fn get_snapshot_key(&self, epoch: u64) -> aes_gcm::Key<aes_gcm::Aes256Gcm> {
         let key: [u8; 32] = self.expand_purpose(KeyPurpose::Snapshot, epoch);
         key.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
+        let root = [23; 32];
+        let epoch = 7u64;
+        let mut info = b"seismic-purpose-tx-io".to_vec();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        let mut old = [0; 32];
+        Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
+            .expand(&info, &mut old)
+            .unwrap();
+        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        assert_ne!(old.as_slice(), &seed.as_bytes()[..32]);
+    }
+
+    #[test]
+    fn tx_io_seed_debug_is_redacted_and_eq_compares_every_byte() {
+        let custodian = Custodian::new([23; 32]);
+        let seed = custodian.get_tx_io_sk(0);
+        assert_eq!(format!("{seed:?}"), "TxIoSeed(<redacted>)");
+
+        assert_eq!(seed, custodian.get_tx_io_sk(0));
+        assert_ne!(seed, custodian.get_tx_io_sk(1));
+        let mut last_byte_flipped = custodian.get_tx_io_sk(0);
+        last_byte_flipped.0[TxIoSeed::LEN - 1] ^= 1;
+        assert_ne!(seed, last_byte_flipped);
     }
 }
