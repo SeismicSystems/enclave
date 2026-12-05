@@ -1,10 +1,7 @@
 //! Post-quantum signature and key-encapsulation schemes behind two traits.
 //!
-//! This module is the only place in the Seismic stack that names a concrete
-//! post-quantum algorithm or its sizes. Everything else goes through
-//! [`TxSignatureScheme`] and [`TxKem`] and treats keys, signatures and
-//! ciphertexts as opaque bytes, so switching scheme means adding one file here
-//! and changing those two aliases.
+//! These aliases select the transaction signing and encryption primitives. Protocol users that
+//! assign a scheme a wire tag, gas price or precompile ABI must bind those contracts separately.
 
 mod ml_dsa;
 mod ml_kem;
@@ -210,8 +207,7 @@ pub const WELL_KNOWN_TX_IO_SEED: [u8; 64] = hex_literal::hex!(
 mod tests {
     use super::*;
 
-    /// A second scheme with different lengths, to prove nothing outside the
-    /// scheme files depends on one algorithm's sizes.
+    /// A second scheme with different lengths, to exercise the trait independently of the production algorithm.
     struct Toy;
 
     impl SignatureScheme for Toy {
