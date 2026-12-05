@@ -7,13 +7,15 @@ homepage.workspace = true
 authors.workspace = true
 license.workspace = true
 readme.workspace = true
-description = "AES-GCM / ECDH / HKDF helpers shared across the Seismic stack"
+description = "AES-GCM / ECDH / HKDF / post-quantum helpers shared across the Seismic stack"
 
 [lints]
 workspace = true
 
 [dependencies]
 aes-gcm.workspace = true
+aws-lc-rs.workspace = true
+aws-lc-sys.workspace = true
 anyhow.workspace = true
 hex-literal.workspace = true
 hkdf.workspace = true
