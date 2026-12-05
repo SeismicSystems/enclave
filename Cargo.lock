@@ -5733,6 +5733,7 @@ dependencies = [
  "secp256k1",
  "seismic-crypto",
  "sha2 0.10.9",
+ "subtle",
  "zeroize",
 ]
 
