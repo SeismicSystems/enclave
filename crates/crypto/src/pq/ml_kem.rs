@@ -20,7 +20,7 @@ pub struct MlKem768;
 
 /// An ML-KEM-768 decapsulation key in its expanded encoding. Zeroized on drop.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
-pub struct MlKem768DecapsulationKey([u8; DECAPSULATION_KEY_LEN]);
+pub struct MlKem768DecapsulationKey(Box<[u8; DECAPSULATION_KEY_LEN]>);
 
 impl std::fmt::Debug for MlKem768DecapsulationKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -57,7 +57,7 @@ impl Kem for MlKem768 {
         if ciphertext.len() != CIPHERTEXT_LEN {
             return Err(anyhow!("ciphertext must be {CIPHERTEXT_LEN} bytes"));
         }
-        let key = DecapsulationKey::new(&ML_KEM_768, &decapsulation_key.0)
+        let key = DecapsulationKey::new(&ML_KEM_768, decapsulation_key.0.as_slice())
             .map_err(|_| anyhow!("invalid decapsulation key"))?;
         let secret = key
             .decapsulate(Ciphertext::from(ciphertext))
@@ -70,4 +70,19 @@ fn shared_secret(bytes: &[u8]) -> anyhow::Result<SharedSecret> {
     <[u8; 32]>::try_from(bytes)
         .map(SharedSecret::from_bytes)
         .map_err(|_| anyhow!("shared secret must be 32 bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_a_decapsulation_key_preserves_its_zeroizing_allocation() {
+        let (key, _) = MlKem768::keypair_from_seed(&[7; 64]);
+        let allocation = key.0.as_ptr();
+        let mut owner = Box::new(key);
+        assert_eq!(allocation, owner.0.as_ptr());
+        owner.zeroize();
+        assert!(owner.0.iter().all(|byte| *byte == 0));
+    }
 }

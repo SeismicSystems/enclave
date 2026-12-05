@@ -54,7 +54,7 @@ pub(super) fn keypair_from_seed(seed: &[u8; 64]) -> Option<(MlKem768Decapsulatio
             return None;
         }
 
-        let mut decapsulation_key = MlKem768DecapsulationKey([0; DECAPSULATION_KEY_LEN]);
+        let mut decapsulation_key = MlKem768DecapsulationKey(Box::new([0; DECAPSULATION_KEY_LEN]));
         let mut len = DECAPSULATION_KEY_LEN;
         if EVP_PKEY_get_raw_private_key(key.0, decapsulation_key.0.as_mut_ptr(), &mut len) != 1
             || len != DECAPSULATION_KEY_LEN
