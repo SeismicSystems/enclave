@@ -26,14 +26,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::GetTxIoSecretKey { epoch } => state
             .with_custodian(|custodian| {
                 Response::TxIoSecretKey(TxIoSecretKeyBytes {
-                    sk: custodian.get_tx_io_sk(epoch).secret_bytes(),
+                    sk: *custodian.get_tx_io_sk(epoch).as_bytes(),
                 })
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetTxIoPublicKey { epoch } => state
             .with_custodian(|custodian| {
                 Response::TxIoPublicKey(TxIoPublicKeyBytes {
-                    pk: custodian.get_tx_io_pk(epoch).serialize(),
+                    pk: custodian.get_tx_io_pk(epoch),
                 })
             })
             .unwrap_or(Response::RootKeyAbsent),
@@ -198,7 +198,7 @@ mod tests {
     }
 
     fn awaiting(luks_keyfile: &Path) -> CustodianState {
-        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0).serialize();
+        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0);
         CustodianState::new_awaiting_root_key(founding_tx_io_pk, luks_keyfile.to_path_buf())
     }
 
@@ -213,14 +213,14 @@ mod tests {
         else {
             panic!("expected tx-io secret key");
         };
-        assert_eq!(tx_io.sk, custodian.get_tx_io_sk(0).secret_bytes());
+        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0).as_bytes());
 
         let Response::TxIoPublicKey(tx_io_public) =
             dispatch(&state, Request::GetTxIoPublicKey { epoch: 0 })
         else {
             panic!("expected tx-io public key");
         };
-        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0).serialize());
+        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0));
 
         let Response::RngIkm(rng) = dispatch(&state, Request::GetRngIkm { epoch: 0 }) else {
             panic!("expected rng ikm");
@@ -304,7 +304,7 @@ mod tests {
         };
         assert_eq!(
             joiner_keys.sk,
-            Custodian::new(ROOT_KEY).get_tx_io_sk(0).secret_bytes()
+            *Custodian::new(ROOT_KEY).get_tx_io_sk(0).as_bytes()
         );
 
         // ...and wrote the LUKS keyfile on install: 64 bytes, mode 0400.

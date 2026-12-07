@@ -93,8 +93,8 @@ pub struct RootKeyResponse {
 /// Complete evidence needed by a relying client to authenticate a tx-io key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TxIoAttestationResponse {
-    /// The key claimed by, and bound into, `evidence`.
-    pub tx_io_pk: secp256k1::PublicKey,
+    /// The encapsulation key claimed by, and bound into, `evidence`.
+    pub tx_io_pk: Vec<u8>,
     /// The requested tx-io key epoch.
     pub epoch: u64,
     /// Complete backend evidence envelope. The relying client must verify this

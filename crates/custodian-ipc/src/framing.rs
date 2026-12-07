@@ -18,7 +18,8 @@ use zeroize::Zeroizing;
 pub(crate) const FRAME_HEADER_LEN: usize = 4;
 
 /// Upper bound on a frame body, enforced on both sides. Generous: the largest
-/// legitimate message (a wrapped-root-key response) is well under 1 KiB.
+/// legitimate message (a tx-io public-key response, which carries the KEM
+/// encapsulation key) is about 1.2 KiB.
 pub const MAX_FRAME_BODY_LEN: usize = 64 * 1024;
 
 /// Size of the CBOR decoder's scratch buffer: what `ciborium::de::from_reader`

@@ -90,8 +90,8 @@ pub struct HarvestRecord {
     pub consensus_public_key: String,
 
     /// The `tx_io_pk@0` of the node's candidate `root_key`, as the harvest
-    /// endpoint read it from the custodian (33-byte compressed SEC1 point,
-    /// hex). Assemble pins one node's in the manifest.
+    /// endpoint read it from the custodian (the encapsulation key, hex).
+    /// Assemble pins one node's in the manifest.
     pub candidate_tx_io_public_key: String,
 
     /// The evidence the harvest endpoint served, verbatim.
@@ -308,7 +308,7 @@ pub async fn verify_harvest(
     let node_public_key = decode_hex_field::<32>("node_public_key", &record.node_public_key)?;
     let consensus_public_key =
         decode_hex_field::<48>("consensus_public_key", &record.consensus_public_key)?;
-    let candidate_tx_io_public_key = decode_hex_field::<33>(
+    let candidate_tx_io_public_key = decode_hex_bytes(
         "candidate_tx_io_public_key",
         &record.candidate_tx_io_public_key,
     )?;
@@ -432,7 +432,7 @@ pub fn harvest_binding(
     nonce: &[u8; 32],
     node_pk: &[u8; 32],
     consensus_pk: &[u8; 48],
-    candidate_tx_io_pk: &[u8; 33],
+    candidate_tx_io_pk: &[u8],
 ) -> [u8; 64] {
     binding64_from_digest32(founding_keys_binding(
         nonce,
@@ -489,6 +489,12 @@ fn expect_supported(evidence: &AttestationExchangeMessage) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Decode one variable-length hex record field, `0x` optional.
+fn decode_hex_bytes(field: &str, value: &str) -> anyhow::Result<Vec<u8>> {
+    let bare = value.strip_prefix("0x").unwrap_or(value);
+    hex::decode(bare).with_context(|| format!("record {field} is not valid hex"))
+}
+
 /// Decode one fixed-length hex field of the record, naming the field in every
 /// failure.
 ///
@@ -496,8 +502,7 @@ fn expect_supported(evidence: &AttestationExchangeMessage) -> anyhow::Result<()>
 /// quote, and the two look alike once the binding is computed — so each is
 /// rejected up front, by name.
 fn decode_hex_field<const N: usize>(field: &str, value: &str) -> anyhow::Result<[u8; N]> {
-    let bare = value.strip_prefix("0x").unwrap_or(value);
-    let bytes = hex::decode(bare).with_context(|| format!("record {field} is not valid hex"))?;
+    let bytes = decode_hex_bytes(field, value)?;
     bytes.try_into().map_err(|bytes: Vec<u8>| {
         anyhow::anyhow!(
             "record {field} must be {N} bytes ({} hex chars), got {}",
@@ -979,7 +984,7 @@ mod tests {
             archive.consensus_public_key
         );
         assert_eq!(
-            decode_hex_field::<33>(
+            decode_hex_bytes(
                 "candidate_tx_io_public_key",
                 &record.candidate_tx_io_public_key
             )
