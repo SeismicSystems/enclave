@@ -1,5 +1,5 @@
 //! Reth-backed responder-admission suite, run on an Azure TDX runner (see
-//! `tests/README.md`): the service's `getWrappedRootKey` gate against a
+//! `tests/README.md`): the service's `getWrappedRootKeyV2` gate against a
 //! real `seismic-reth` dev node whose genesis storage carries the measurement
 //! policy. The complement to the registry-only tests in
 //! `crates/measurement-admission/tests/reth_registry.rs` and to the
@@ -810,11 +810,10 @@ async fn request_root_key(
     responder_url: &str,
     manifest: &[u8],
 ) -> Result<RootKeyResponse, jsonrpsee::core::client::Error> {
-    let eph_sk = secp256k1::SecretKey::from_slice(&[0x42u8; 32]).expect("valid test secret key");
-    let eph_pk = secp256k1::PublicKey::from_secret_key(&secp256k1::Secp256k1::new(), &eph_sk);
+    let (_, encapsulation_key) = seismic_custodian::generate_bootstrap_keypair();
     let request = build_root_key_request(
         &NetworkId::from_manifest_bytes(manifest),
-        &eph_pk,
+        encapsulation_key,
         AttestationType::AzureTdx,
     )
     .expect("build attested root-key request");

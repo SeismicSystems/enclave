@@ -24,6 +24,9 @@ pub type TxSignatureScheme = MlDsa65;
 /// and the TEE.
 pub type TxKem = MlKem768;
 
+/// The fixed algorithm for the v2 attested root-key exchange.
+pub type RootKeyKem = MlKem768;
+
 /// Signing key of [`TxSignatureScheme`].
 pub type TxSigningKey = <TxSignatureScheme as SignatureScheme>::SigningKey;
 /// Decapsulation key of [`TxKem`].

@@ -498,7 +498,7 @@ mod tests {
         AzureGuestMeasurements, NetworkId, TdxMeasurements, VerifiedAzureAttestation,
         VerifiedTdxAttestation, bindings::root_key_request_binding,
     };
-    use seismic_custodian::{Custodian, EphemeralKeypair};
+    use seismic_custodian::{Custodian, generate_bootstrap_keypair};
     use seismic_custodian_ipc::{
         Request, Response, WrappedRootKeyBytes,
         server::{MethodAcl, bind, serve},
@@ -916,7 +916,7 @@ mod tests {
                     &minter,
                     Request::WrapRootKey {
                         root_key_request_binding: [0x33; 32],
-                        peer_eph_pk: attempt.requester_eph_pk,
+                        encapsulation_key: attempt.encapsulation_key,
                         admitted_on: AdmittedOn::LivePolicy,
                     },
                 ) else {
@@ -927,7 +927,7 @@ mod tests {
                     Request::InstallRootKeyFromVerifiedBootstrapResponse {
                         attempt_id: attempt.attempt_id,
                         root_key_request_binding: [0x33; 32],
-                        responder_eph_pk: wrapped.responder_eph_pk,
+                        kem_ciphertext: wrapped.kem_ciphertext,
                         wrapped_root_key: wrapped.wrapped,
                     },
                 );
@@ -954,13 +954,13 @@ mod tests {
         let mut client = CustodianClient::connect(&custodian.socket)
             .await
             .expect("connect to custodian");
-        let requester_eph_pk = EphemeralKeypair::generate().pk_compressed();
+        let encapsulation_key = generate_bootstrap_keypair().1;
         let request_binding = root_key_request_binding(
             &NetworkId::from_bytes([0x11; 32]),
             &[0x22; 32],
-            &requester_eph_pk,
+            &encapsulation_key,
         );
-        wrap_for_admitted_requester(&mut client, admitted_on, request_binding, requester_eph_pk)
+        wrap_for_admitted_requester(&mut client, admitted_on, request_binding, encapsulation_key)
             .await
     }
 

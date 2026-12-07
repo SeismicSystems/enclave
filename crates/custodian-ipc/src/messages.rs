@@ -39,7 +39,7 @@ pub enum Request {
 
     // ==================== Root-key bootstrap ====================
     /// Start requester-side bootstrap without exposing the requester's
-    /// ephemeral ECDH secret to the network-facing attestation service.
+    /// ephemeral decapsulation key to the network-facing attestation service.
     ///
     /// At most one attempt is retained. Starting another attempt invalidates
     /// and drops the previous one.
@@ -53,14 +53,14 @@ pub enum Request {
     /// key, so the ACL must confine it to the attestation service.
     WrapRootKey {
         /// SHA-256 binding of the original bootstrap request transcript:
-        /// `root_key_request_binding(network_id, nonce_b, eph_pk_b)`. The
+        /// `root_key_request_binding(network_id, nonce_b, encapsulation_key)`. The
         /// custodian carries it opaquely into the root-key ciphertext as AEAD
         /// AAD.
         #[serde(with = "serde_bytes")]
         root_key_request_binding: [u8; 32],
-        /// Peer's ephemeral ECDH public key, 33-byte compressed SEC1.
+        /// Requester's ephemeral ML-KEM public key.
         #[serde(with = "serde_bytes")]
-        peer_eph_pk: [u8; 33],
+        encapsulation_key: Vec<u8>,
         /// Which policy admitted the peer. The custodian wraps for
         /// [`AdmittedOn::FoundingPolicy`] only while it honors the founding
         /// policy, and answers [`Response::FoundingPolicyRetired`] otherwise.
@@ -82,14 +82,14 @@ pub enum Request {
         /// bootstrap exchange.
         attempt_id: AttemptId,
         /// SHA-256 binding of the original bootstrap request transcript:
-        /// `root_key_request_binding(network_id, nonce_b, eph_pk_b)`. This must
+        /// `root_key_request_binding(network_id, nonce_b, encapsulation_key)`. This must
         /// be the same value supplied to [`Request::WrapRootKey`] by the
         /// responder; the custodian uses it as AEAD AAD when unwrapping.
         #[serde(with = "serde_bytes")]
         root_key_request_binding: [u8; 32],
-        /// Responder ephemeral ECDH public key, 33-byte compressed SEC1.
+        /// ML-KEM ciphertext returned by the responder.
         #[serde(with = "serde_bytes")]
-        responder_eph_pk: [u8; 33],
+        kem_ciphertext: Vec<u8>,
         /// `nonce(12) || AES-256-GCM ciphertext+tag` over the root key.
         #[serde(with = "serde_bytes")]
         wrapped_root_key: Vec<u8>,
@@ -236,9 +236,9 @@ pub struct AttemptId(#[serde(with = "serde_bytes")] pub [u8; 32]);
 pub struct RootKeyBootstrapAttemptBytes {
     /// Selects the retained ephemeral secret on install.
     pub attempt_id: AttemptId,
-    /// Requester ephemeral ECDH public key, 33-byte compressed SEC1.
+    /// Requester's ephemeral ML-KEM public key.
     #[serde(with = "serde_bytes")]
-    pub requester_eph_pk: [u8; 33],
+    pub encapsulation_key: Vec<u8>,
 }
 
 /// HKDF input key material for the RNG precompile, 64 opaque bytes. Callers
@@ -275,12 +275,12 @@ impl fmt::Debug for SnapshotKeyBytes {
 
 /// One wrap operation's output — `WrappedRootKey` from seismic-custodian
 /// as raw bytes. Not secret: the payload is AEAD-sealed to the peer's
-/// ephemeral key and the pubkey is public by definition.
+/// ephemeral key and the KEM ciphertext is public.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WrappedRootKeyBytes {
-    /// Custodian-side ephemeral ECDH public key, 33-byte compressed SEC1.
+    /// ML-KEM ciphertext returned by the responder.
     #[serde(with = "serde_bytes")]
-    pub responder_eph_pk: [u8; 33],
+    pub kem_ciphertext: Vec<u8>,
     /// `nonce(12) || AES-256-GCM ciphertext+tag` over the root key.
     #[serde(with = "serde_bytes")]
     pub wrapped: Vec<u8>,
@@ -311,14 +311,14 @@ mod tests {
             Request::CreateRootKeyBootstrapAttempt,
             Request::WrapRootKey {
                 root_key_request_binding: [0xAB; 32],
-                peer_eph_pk: [0xCD; 33],
+                encapsulation_key: vec![0xCD; 1184],
                 admitted_on: AdmittedOn::FoundingPolicy,
             },
             Request::RetireFoundingPolicy,
             Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id: AttemptId([0x11; 32]),
                 root_key_request_binding: [0xAB; 32],
-                responder_eph_pk: [0xCD; 33],
+                kem_ciphertext: vec![0xCD; 1088],
                 wrapped_root_key: vec![0xEF; 60],
             },
         ];
@@ -356,14 +356,14 @@ mod tests {
 
         let response = Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([6; 32]),
-            requester_eph_pk: [7; 33],
+            encapsulation_key: vec![7; 1184],
         });
         let Response::RootKeyBootstrapAttemptCreated(attempt) = from_cbor(&to_cbor(&response))
         else {
             panic!("wrong variant");
         };
         assert_eq!(attempt.attempt_id, AttemptId([6; 32]));
-        assert_eq!(attempt.requester_eph_pk, [7; 33]);
+        assert_eq!(attempt.encapsulation_key, [7; 1184]);
 
         for response in [
             Response::RootKeyInstalled,
@@ -393,7 +393,7 @@ mod tests {
     fn byte_fields_encode_as_cbor_byte_strings() {
         let encoded = to_cbor(&Request::WrapRootKey {
             root_key_request_binding: [0xAB; 32],
-            peer_eph_pk: [0xCD; 33],
+            encapsulation_key: vec![0xCD; 1184],
             admitted_on: AdmittedOn::LivePolicy,
         });
         let marker = [0x58, 0x20, 0xAB, 0xAB];
@@ -406,7 +406,7 @@ mod tests {
         // string, not an array or a one-field map.
         let encoded = to_cbor(&RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([0x5A; 32]),
-            requester_eph_pk: [0xCD; 33],
+            encapsulation_key: vec![0xCD; 1184],
         });
         let marker = [0x58, 0x20, 0x5A, 0x5A];
         assert!(
