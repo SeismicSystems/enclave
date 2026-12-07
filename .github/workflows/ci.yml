@@ -14,7 +14,7 @@ env:
 
 jobs:
   rustfmt:
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
@@ -25,7 +25,7 @@ jobs:
         run: cargo +nightly fmt --all --check
 
   build:
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
@@ -43,7 +43,7 @@ jobs:
   # owns the contract and pins these crates, at the rev it pins
   # (https://github.com/SeismicSystems/seismic/blob/main/tee/cli/network/tests/enclave_pin.rs).
   tests:
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -71,7 +71,7 @@ jobs:
   # release binary. Its own job — outside the required `tests` check — so a
   # lagging or broken nightly surfaces here without blocking enclave merges.
   measurement_admission_tests:
-    runs-on: ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
