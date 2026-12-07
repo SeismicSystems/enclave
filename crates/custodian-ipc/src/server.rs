@@ -401,7 +401,7 @@ mod tests {
     fn wrap_request() -> Request {
         Request::WrapRootKey {
             root_key_request_binding: [0; 32],
-            peer_eph_pk: [0; 33],
+            encapsulation_key: vec![0; 1184],
             admitted_on: crate::messages::AdmittedOn::LivePolicy,
         }
     }
@@ -410,7 +410,7 @@ mod tests {
         Request::InstallRootKeyFromVerifiedBootstrapResponse {
             attempt_id: crate::messages::AttemptId([0; 32]),
             root_key_request_binding: [0; 32],
-            responder_eph_pk: [0; 33],
+            kem_ciphertext: vec![0; 1088],
             wrapped_root_key: Vec::new(),
         }
     }

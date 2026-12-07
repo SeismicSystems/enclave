@@ -17,7 +17,6 @@ use crate::{
 };
 use anyhow::Context as _;
 use jsonrpsee::{core::ClientError, http_client::HttpClientBuilder};
-use secp256k1::PublicKey;
 use seismic_attestation::{AttestationType, NetworkId};
 use seismic_attestation_rpc::AttestationRpcClient as _;
 use seismic_custodian_ipc::{CreateRootKeyBootstrapAttemptResult, CustodianClient};
@@ -231,9 +230,7 @@ async fn try_fetch_root_key_from_peer(
         CreateRootKeyBootstrapAttemptResult::Created(attempt) => attempt,
         CreateRootKeyBootstrapAttemptResult::RootKeyAlreadyPresent => return Ok(()),
     };
-    let requester_eph_pk = PublicKey::from_slice(&attempt.requester_eph_pk)
-        .context("custodian returned an invalid requester ephemeral key")?;
-    let request = build_root_key_request(network_id, &requester_eph_pk, attestation_type)?;
+    let request = build_root_key_request(network_id, attempt.encapsulation_key, attestation_type)?;
 
     let client = HttpClientBuilder::default().build(peer)?;
     let response = client.get_wrapped_root_key(request.clone()).await?;
@@ -251,8 +248,8 @@ async fn try_fetch_root_key_from_peer(
         .install_root_key_from_verified_bootstrap_response(
             attempt.attempt_id,
             request_binding.into_bytes(),
-            response.eph_pk_a.serialize(),
-            response.wrapped,
+            response.kem_ciphertext.to_vec(),
+            response.wrapped.to_vec(),
         )
         .await
         .context("installing root key in the custodian")?;

@@ -7,8 +7,8 @@
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
 
-pub use secp256k1;
 pub use seismic_attestation::AttestationExchangeMessage;
+use seismic_crypto::pq::{Kem, RootKeyKem};
 
 /// Network-facing attestation evidence methods.
 ///
@@ -53,40 +53,27 @@ pub trait AttestationRpc {
     /// responder verifies `request.evidence` and appraises the requester's
     /// measurements before wrapping anything; see [`RootKeyRequest`] and
     /// [`RootKeyResponse`] for the transcript each side attests.
-    #[method(name = "getWrappedRootKey")]
+    #[method(name = "getWrappedRootKeyV2")]
     async fn get_wrapped_root_key(&self, request: RootKeyRequest) -> RpcResult<RootKeyResponse>;
 }
 
-/// The requester's half of the root-key bootstrap handshake: a fresh nonce and
-/// ephemeral pubkey, attested by `evidence` over
-/// [`root_key_request_binding`](seismic_attestation::bindings::root_key_request_binding).
-///
-/// The ephemeral key travels as a `secp256k1::PublicKey` (compressed on the
-/// wire); the binding helpers consume its 33-byte SEC1 form via `.serialize()`.
+/// V2 requester quote over the network ID, fresh nonce and single-use ML-KEM public key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RootKeyRequest {
-    /// Requester-fresh replay protection, bound into both quotes.
     pub nonce_b: [u8; 32],
-    /// Requester ephemeral ECDH pubkey; the matching secret stays in the
-    /// requester's custodian.
-    pub eph_pk_b: secp256k1::PublicKey,
-    /// Requester attestation over `root_key_request_binding(network_id,
-    /// nonce_b, eph_pk_b)`.
+    #[serde(with = "serde_bytes")]
+    pub encapsulation_key: [u8; RootKeyKem::ENCAPSULATION_KEY_LEN],
     pub evidence: AttestationExchangeMessage,
 }
 
-/// The responder's half of the root-key bootstrap handshake: its ephemeral
-/// pubkey, the AEAD-wrapped root key, and its attestation over
-/// [`root_key_response_binding`](seismic_attestation::bindings::root_key_response_binding).
+/// V2 responder quote over the request binding, KEM ciphertext and wrapped root key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RootKeyResponse {
-    /// Responder ephemeral ECDH pubkey.
-    pub eph_pk_a: secp256k1::PublicKey,
-    /// `nonce(12) || AES-256-GCM(root_key)`, as produced by
-    /// `seismic_custodian::Custodian::wrap_root_key_for_peer`.
-    pub wrapped: Vec<u8>,
-    /// Responder attestation over `root_key_response_binding(network_id,
-    /// nonce_b, eph_pk_a, wrapped)`.
+    #[serde(with = "serde_bytes")]
+    pub kem_ciphertext: [u8; RootKeyKem::CIPHERTEXT_LEN],
+    /// AES-GCM nonce (12 bytes), encrypted root (32 bytes) and tag (16 bytes).
+    #[serde(with = "serde_bytes")]
+    pub wrapped: [u8; 60],
     pub evidence: AttestationExchangeMessage,
 }
 

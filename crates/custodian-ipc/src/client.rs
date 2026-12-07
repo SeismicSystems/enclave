@@ -109,13 +109,13 @@ impl CustodianClient {
     pub async fn wrap_root_key(
         &mut self,
         root_key_request_binding: [u8; 32],
-        peer_eph_pk: [u8; 33],
+        encapsulation_key: Vec<u8>,
         admitted_on: AdmittedOn,
     ) -> Result<WrappedRootKeyBytes, IpcError> {
         match self
             .call(&Request::WrapRootKey {
                 root_key_request_binding,
-                peer_eph_pk,
+                encapsulation_key,
                 admitted_on,
             })
             .await?
@@ -139,14 +139,14 @@ impl CustodianClient {
         &mut self,
         attempt_id: AttemptId,
         root_key_request_binding: [u8; 32],
-        responder_eph_pk: [u8; 33],
+        kem_ciphertext: Vec<u8>,
         wrapped_root_key: Vec<u8>,
     ) -> Result<InstallRootKeyFromVerifiedBootstrapResponseResult, IpcError> {
         match self
             .call(&Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id,
                 root_key_request_binding,
-                responder_eph_pk,
+                kem_ciphertext,
                 wrapped_root_key,
             })
             .await?
@@ -229,7 +229,7 @@ mod tests {
 
         let attempt = RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([3; 32]),
-            requester_eph_pk: [4; 33],
+            encapsulation_key: vec![4; 1184],
         };
         let (mut client, server) =
             scripted_client(Response::RootKeyBootstrapAttemptCreated(attempt.clone()));
@@ -241,7 +241,7 @@ mod tests {
             panic!("expected a created attempt");
         };
         assert_eq!(created.attempt_id, attempt.attempt_id);
-        assert_eq!(created.requester_eph_pk, attempt.requester_eph_pk);
+        assert_eq!(created.encapsulation_key, attempt.encapsulation_key);
         assert!(matches!(
             server.await.expect("server task"),
             Request::CreateRootKeyBootstrapAttempt
@@ -252,7 +252,7 @@ mod tests {
             .install_root_key_from_verified_bootstrap_response(
                 AttemptId([5; 32]),
                 [6; 32],
-                [7; 33],
+                vec![7; 1088],
                 vec![8; 60],
             )
             .await
@@ -264,7 +264,7 @@ mod tests {
         let Request::InstallRootKeyFromVerifiedBootstrapResponse {
             attempt_id,
             root_key_request_binding,
-            responder_eph_pk,
+            kem_ciphertext,
             wrapped_root_key,
         } = server.await.expect("server task")
         else {
@@ -272,7 +272,7 @@ mod tests {
         };
         assert_eq!(attempt_id, AttemptId([5; 32]));
         assert_eq!(root_key_request_binding, [6; 32]);
-        assert_eq!(responder_eph_pk, [7; 33]);
+        assert_eq!(kem_ciphertext, [7; 1088]);
         assert_eq!(wrapped_root_key, vec![8; 60]);
     }
 
