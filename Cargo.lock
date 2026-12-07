@@ -5668,6 +5668,7 @@ dependencies = [
  "seismic-crypto",
  "serde",
  "serde_bytes",
+ "serde_json",
 ]
 
 [[package]]

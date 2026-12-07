@@ -1,3 +1,7 @@
+use seismic_crypto::{
+    AESGCM_NONCE_SIZE,
+    pq::{Kem, RootKeyKem},
+};
 use seismic_custodian::{
     Custodian, VerifiedPeerAuthorization, generate_bootstrap_keypair, unwrap_root_key,
 };
@@ -51,4 +55,38 @@ fn unwrap_rejects_foreign_request_binding() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("AEAD tag mismatch"));
+}
+
+#[test]
+fn refuses_a_noncanonical_encapsulation_key() {
+    let auth = VerifiedPeerAuthorization {
+        root_key_request_binding: [0x33; 32],
+    };
+    let invalid = [0xff; RootKeyKem::ENCAPSULATION_KEY_LEN];
+    assert!(
+        Custodian::new([0x42; 32])
+            .wrap_root_key_for_peer(&auth, &invalid)
+            .is_err()
+    );
+}
+
+#[test]
+fn only_the_matching_attempt_can_open_an_intact_response() {
+    let auth = VerifiedPeerAuthorization {
+        root_key_request_binding: [0x33; 32],
+    };
+    let (secret_key, public_key) = generate_bootstrap_keypair();
+    let (other_key, _) = generate_bootstrap_keypair();
+    let mut response = Custodian::new([0x42; 32])
+        .wrap_root_key_for_peer(&auth, &public_key)
+        .unwrap();
+    let open = |key, ct: &[u8], wrapped: &[u8]| {
+        unwrap_root_key(key, ct, wrapped, &auth.root_key_request_binding)
+    };
+    assert!(open(&other_key, &response.kem_ciphertext, &response.wrapped).is_err());
+    response.kem_ciphertext[0] ^= 1;
+    assert!(open(&secret_key, &response.kem_ciphertext, &response.wrapped).is_err());
+    response.kem_ciphertext[0] ^= 1;
+    response.wrapped[AESGCM_NONCE_SIZE] ^= 1;
+    assert!(open(&secret_key, &response.kem_ciphertext, &response.wrapped).is_err());
 }
