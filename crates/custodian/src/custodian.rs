@@ -159,3 +159,35 @@ impl Custodian {
         key.into()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
+        let root = [23; 32];
+        let epoch = 7u64;
+        let mut info = b"seismic-purpose-tx-io".to_vec();
+        info.extend_from_slice(&epoch.to_be_bytes());
+        let mut old = [0; 32];
+        Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
+            .expand(&info, &mut old)
+            .unwrap();
+        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        assert_ne!(old.as_slice(), &seed.as_bytes()[..32]);
+    }
+
+    #[test]
+    fn tx_io_seed_debug_is_redacted_and_eq_compares_every_byte() {
+        let custodian = Custodian::new([23; 32]);
+        let seed = custodian.get_tx_io_sk(0);
+        assert_eq!(format!("{seed:?}"), "TxIoSeed(<redacted>)");
+
+        assert_eq!(seed, custodian.get_tx_io_sk(0));
+        assert_ne!(seed, custodian.get_tx_io_sk(1));
+        let mut last_byte_flipped = custodian.get_tx_io_sk(0);
+        last_byte_flipped.0[TxIoSeed::LEN - 1] ^= 1;
+        assert_ne!(seed, last_byte_flipped);
+    }
+}

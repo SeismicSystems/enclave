@@ -425,8 +425,8 @@ mod tests {
     const MANIFEST: &[u8] =
         include_bytes!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
 
-    fn fixture_founding_tx_io_pk() -> [u8; 33] {
-        Custodian::new(ROOT_KEY).get_tx_io_pk(0).serialize()
+    fn fixture_founding_tx_io_pk() -> Vec<u8> {
+        Custodian::new(ROOT_KEY).get_tx_io_pk(0)
     }
 
     fn tmp_luks() -> (tempfile::TempDir, PathBuf) {
@@ -688,6 +688,46 @@ mod tests {
         assert_eq!(manifest.founding_tx_io_pk, fixture_founding_tx_io_pk());
     }
 
+    /// A pre-KEM manifest pins a 33-byte secp256k1 point, which still parses.
+    /// It must not resolve the candidate (to "not pinned", discarding it):
+    /// the custodian reports the manifest and keeps the candidate.
+    #[test]
+    fn a_pin_of_the_wrong_width_is_reported_and_keeps_the_candidate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = configured_candidate(ROOT_KEY, dir.path());
+        let manifest_path = dir.path().join("network-manifest.json");
+        let pinned = hex::encode(fixture_founding_tx_io_pk());
+        let fixture = std::str::from_utf8(MANIFEST).expect("fixture is UTF-8");
+        assert!(fixture.contains(&pinned));
+
+        for wrong in [
+            format!("03{}", "ab".repeat(32)),
+            pinned[..pinned.len() - 2].to_string(),
+            format!("{pinned}00"),
+        ] {
+            std::fs::write(&manifest_path, fixture.replace(&pinned, &wrong)).unwrap();
+            let CreateAttemptOutcome::ManifestUnreadable(error) = state.create_bootstrap_attempt()
+            else {
+                panic!(
+                    "a {}-byte pin must not resolve the candidate",
+                    wrong.len() / 2
+                );
+            };
+            let message = format!("{error:#}");
+            assert!(
+                message.contains(&format!("founding_tx_io_pk of {} bytes", wrong.len() / 2)),
+                "{message}"
+            );
+        }
+
+        // Still a candidate: the corrected manifest resolves it.
+        std::fs::write(&manifest_path, MANIFEST).unwrap();
+        assert!(matches!(
+            state.create_bootstrap_attempt(),
+            CreateAttemptOutcome::RootKeyAlreadyPresent
+        ));
+    }
+
     #[test]
     fn a_candidate_serves_nothing() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -737,7 +777,7 @@ mod tests {
         ));
         assert_luks_keyfile(&dir.path().join("luks-keys"));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0).serialize()),
+            state.with_custodian(|c| c.get_tx_io_pk(0)),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(wraps_on_founding_policy(&state));
@@ -789,7 +829,7 @@ mod tests {
             InstallOutcome::Installed
         ));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0).serialize()),
+            state.with_custodian(|c| c.get_tx_io_pk(0)),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(!wraps_on_founding_policy(&state));

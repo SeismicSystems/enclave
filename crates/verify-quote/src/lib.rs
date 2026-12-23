@@ -984,7 +984,7 @@ mod tests {
             archive.consensus_public_key
         );
         assert_eq!(
-            decode_hex_field::<33>(
+            decode_hex_bytes(
                 "candidate_tx_io_public_key",
                 &record.candidate_tx_io_public_key
             )

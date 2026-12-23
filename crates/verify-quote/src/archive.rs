@@ -497,7 +497,7 @@ pub fn fabricated_archive() -> FoundingArchive {
         harvest_nonce: [0x5a; 32],
         node_public_key: [0x6b; 32],
         consensus_public_key: [0x7c; 48],
-        candidate_tx_io_public_key: [0x03; 33],
+        candidate_tx_io_public_key: vec![0x03; 33],
         bundle: VerificationBundle {
             evidence: AttestationExchangeMessage::without_attestation(),
             verified_at: FABRICATED_AT,

@@ -95,7 +95,7 @@ mod tests {
         write(&path, &[0x03; 33]).expect("a restart's re-mint");
 
         assert_eq!(fs::read(&path).expect("read back"), [0x03; 33]);
-        assert_eq!(read(&path).expect("read"), Some([0x03; 33]));
+        assert_eq!(read(&path).expect("read"), Some(vec![0x03; 33]));
         let mode = fs::metadata(&path).expect("stat").permissions().mode();
         assert_eq!(mode & 0o777, CANDIDATE_TX_IO_PK_FILE_MODE);
         assert!(!path.with_extension("tmp").exists());
@@ -110,23 +110,5 @@ mod tests {
         write(&path, &[0x02; 33]).expect("write");
         remove_stale(&path).expect("remove the previous candidate");
         assert_eq!(read(&path).expect("read"), None);
-    }
-
-    #[test]
-    fn rejects_a_candidate_of_the_wrong_length() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("candidate-tx-io-pk");
-
-        for body in [&[][..], &[0x02; 32], &[0x02; 34]] {
-            fs::write(&path, body).expect("write");
-            assert!(
-                matches!(
-                    read(&path),
-                    Err(CandidateTxIoPkFileError::WrongLength { len, .. }) if len == body.len()
-                ),
-                "{} bytes",
-                body.len()
-            );
-        }
     }
 }

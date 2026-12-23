@@ -361,16 +361,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_malformed_candidate_tx_io_pk_is_500_before_touching_the_tpm() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("public-keys.json"), KEYS_JSON).unwrap();
-        fs::write(dir.path().join("candidate-tx-io-pk"), [0x02u8; 32]).unwrap();
-        let (status, body) = get(router_in(dir.path()), &quote_uri()).await;
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(body, b"internal error");
-    }
-
-    #[tokio::test]
     async fn quote_rejects_bad_nonces_before_touching_the_tpm() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("public-keys.json"), KEYS_JSON).unwrap();

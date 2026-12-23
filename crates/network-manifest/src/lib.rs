@@ -311,9 +311,10 @@ mod tests {
             hex::encode(manifest.measurements.registry),
             "1000000000000000000000000000000000000001"
         );
+        // The key itself is long; pinned by its SHA-256.
         assert_eq!(
-            hex::encode(manifest.founding_tx_io_pk),
-            "03f39b46b20d0f2f9c8d45206d6c1cdf8a3332c7b7b96dad5c1f0d0051585d7329"
+            hex::encode(Sha256::digest(&manifest.founding_tx_io_pk)),
+            "214b4332a08256933cc491c4c409ec51ec6119e74ff7b691799b65cc3f765ad7"
         );
 
         // Stable vector: sha256sum of the fixture file. Display is the
@@ -321,7 +322,7 @@ mod tests {
         let network_id = NetworkId::from_manifest_bytes(FIXTURE);
         assert_eq!(
             network_id.to_string(),
-            "0x0a6605bd97ed0e355059c052fb0e00323fd98a2b4081fed31f9db094ac06ba8a"
+            "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc"
         );
     }
 
@@ -365,13 +366,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_founding_tx_io_pk_that_is_not_a_compressed_point() {
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x04{}", "ab".repeat(32)).into());
+    fn rejects_a_founding_tx_io_pk_that_is_not_0x_hex() {
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "ab".repeat(33).into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
 
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x02{}", "ab".repeat(31)).into());
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "0xabc".into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
     }
 

@@ -330,11 +330,11 @@ mod tests {
 
     #[test]
     fn response_roundtrips() {
-        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [1; 32] });
+        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [1; 64] });
         let Response::TxIoSecretKey(keys) = from_cbor(&to_cbor(&response)) else {
             panic!("wrong variant");
         };
-        assert_eq!(keys.sk, [1; 32]);
+        assert_eq!(keys.sk, [1; 64]);
 
         let response = Response::SnapshotKey(SnapshotKeyBytes { key: [3; 32] });
         let Response::SnapshotKey(snapshot) = from_cbor(&to_cbor(&response)) else {
@@ -348,7 +348,7 @@ mod tests {
         };
         assert_eq!(rng.ikm, [4; 64]);
 
-        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: [5; 33] });
+        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: vec![5; 33] });
         let Response::TxIoPublicKey(tx_io) = from_cbor(&to_cbor(&response)) else {
             panic!("wrong variant");
         };
@@ -417,7 +417,7 @@ mod tests {
 
     #[test]
     fn response_kind_is_payload_free() {
-        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [0xA5; 32] });
+        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [0xA5; 64] });
         assert_eq!(response.kind(), "tx_io_secret_key");
         assert!(!response.kind().contains("a5"));
 
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn secret_payload_debug_redacts_secrets() {
-        let tx_io = TxIoSecretKeyBytes { sk: [1; 32] };
+        let tx_io = TxIoSecretKeyBytes { sk: [1; 64] };
         let debug = format!("{tx_io:?}");
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("1, 1"), "sk leaked: {debug}");

@@ -108,13 +108,12 @@ async fn test_tx_io_evidence_relying_party() {
     let response = get_tx_io_attestation_evidence(&node.client, epoch).await;
     assert_eq!(response.epoch, epoch);
     // The advertised key is the custodian's own, per its socket.
-    assert_eq!(response.tx_io_pk.serialize(), tx_io_pk(&node).await);
+    assert_eq!(response.tx_io_pk, tx_io_pk(&node).await);
 
     NetworkManifestV1::from_json_bytes(EXPECTED_NETWORK_MANIFEST)
         .expect("Relying client's network manifest is invalid");
     let network_id = NetworkId::from_manifest_bytes(EXPECTED_NETWORK_MANIFEST);
-    let expected_digest =
-        tx_io_binding(&network_id, &response.tx_io_pk.serialize(), response.epoch);
+    let expected_digest = tx_io_binding(&network_id, &response.tx_io_pk, response.epoch);
     let expected_binding = binding64_from_digest32(expected_digest);
 
     verify_evidence_with_policy(
@@ -126,11 +125,7 @@ async fn test_tx_io_evidence_relying_party() {
     .await
     .expect("Relying client rejected valid tx-io evidence");
 
-    let wrong_epoch_digest = tx_io_binding(
-        &network_id,
-        &response.tx_io_pk.serialize(),
-        response.epoch + 1,
-    );
+    let wrong_epoch_digest = tx_io_binding(&network_id, &response.tx_io_pk, response.epoch + 1);
     assert!(
         verify_evidence_with_policy(
             response.evidence.clone(),
@@ -417,7 +412,7 @@ async fn start_node(label: &'static str, n: u16, peers: Option<Vec<String>>) -> 
 }
 
 /// Fetch a node's `tx_io_pk` at epoch 0 straight from its custodian socket.
-async fn tx_io_pk(node: &NodePair) -> [u8; 33] {
+async fn tx_io_pk(node: &NodePair) -> Vec<u8> {
     let mut custodian = CustodianClient::connect(&node.socket)
         .await
         .unwrap_or_else(|e| panic!("connect to {} custodian: {e}", node.label));

@@ -302,7 +302,9 @@ mod tests {
         assert!(!holds_pinned_candidate(&path, &pin).unwrap(), "another key");
         candidate_tx_io_pk::write(&path, &pin).unwrap();
         assert!(holds_pinned_candidate(&path, &pin).unwrap());
-        std::fs::write(&path, "not json").unwrap();
+        // A directory in the file's place: present but unreadable.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
         assert!(matches!(
             holds_pinned_candidate(&path, &pin),
             Err(TdxInitError::CandidateTxIoPk(_))

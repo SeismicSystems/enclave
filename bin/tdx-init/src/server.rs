@@ -129,6 +129,26 @@ fn check_founding_tx_io_pk_width(pin: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_founding_tx_io_pk_of_the_wrong_width_is_a_400() {
+        assert!(check_founding_tx_io_pk_width(&[0xab; TxKem::ENCAPSULATION_KEY_LEN]).is_ok());
+
+        // A pre-KEM compressed secp256k1 point, and off-by-one widths.
+        for len in [
+            33,
+            TxKem::ENCAPSULATION_KEY_LEN - 1,
+            TxKem::ENCAPSULATION_KEY_LEN + 1,
+        ] {
+            let err = check_founding_tx_io_pk_width(&vec![0x03; len]).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("founding_tx_io_pk is {len} bytes")),
+                "{err}"
+            );
+            assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
     #[tokio::test]
     async fn a_bootnode_with_shell_syntax_is_a_400_and_consumes_nothing() {
         let (config_tx, _config_rx) = oneshot::channel();
