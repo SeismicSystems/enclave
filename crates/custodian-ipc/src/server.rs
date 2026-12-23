@@ -287,7 +287,7 @@ mod tests {
     {
         let mut wire = Vec::new();
         for request in requests {
-            wire.extend(encode_frame(request).expect("encode"));
+            wire.extend_from_slice(&encode_frame(request).expect("encode"));
         }
         let mut stream = ScriptedStream {
             input: Cursor::new(wire),
