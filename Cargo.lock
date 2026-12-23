@@ -5709,6 +5709,8 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "aws-lc-rs",
+ "aws-lc-sys",
  "hex",
  "hex-literal",
  "hkdf",
