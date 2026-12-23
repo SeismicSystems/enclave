@@ -352,6 +352,7 @@ mod tests {
     /// The published public half must never drift: clients on running
     /// networks encrypt to it.
     #[test]
+    #[allow(deprecated)]
     fn well_known_tx_io_pk_is_frozen() {
         assert_eq!(
             well_known_tx_io_keypair().public_key(),
@@ -490,6 +491,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn request_and_response_keys_are_distinct() {
         let keypair = well_known_tx_io_keypair();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
@@ -509,6 +511,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ciphertext_cannot_be_opened_in_the_other_direction() {
         let keypair = well_known_tx_io_keypair();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());

@@ -202,3 +202,6 @@ pub const WELL_KNOWN_TX_IO_SEED: [u8; 64] = hex_literal::hex!(
     "311d54d3bf8359c70827122a44a7b4458733adce3c51c6b59d9acfce85e07505"
     "7a1f0c6e9b2d4853a6c1e07f94b3d2685c0e17a93f6b84d2e5c07a19b3f4d682"
 );
+
+#[cfg(test)]
+mod tests;
