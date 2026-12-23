@@ -273,6 +273,7 @@ fn decode_key<const N: usize>(value: &str, field: &str) -> Result<[u8; N], Harve
 
 #[cfg(test)]
 mod tests {
+    mod pq_key;
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
