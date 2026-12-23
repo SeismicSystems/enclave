@@ -132,6 +132,8 @@ impl AttestationRpcServer for AttestationService {
             .get_tx_io_public_key(epoch)
             .await
             .map_err(|error| internal_rpc_error("fetching tx-io public key", error))?;
+        seismic_attestation_rpc::check_tx_io_pk_width(&tx_io_pk.pk)
+            .map_err(|error| internal_rpc_error("checking tx-io public key", error))?;
         let binding = tx_io_binding(&self.network_id, &tx_io_pk.pk, epoch);
         let evidence = generate_evidence(self.attestation_type, binding64_from_digest32(binding))
             .map_err(|error| internal_rpc_error("generating tx-io evidence", error))?;
