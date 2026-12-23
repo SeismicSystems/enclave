@@ -165,9 +165,12 @@ impl Harvest {
 
     /// Read per request, since a custodian restart re-mints and rewrites it.
     fn candidate_tx_io_public_key(&self) -> Result<Vec<u8>, HarvestError> {
-        candidate_tx_io_pk::read(&self.candidate_tx_io_pk_path)
+        let tx_io_pk = candidate_tx_io_pk::read(&self.candidate_tx_io_pk_path)
             .map_err(|e| HarvestError::CandidateTxIoPk(e.to_string()))?
-            .ok_or(HarvestError::NoCandidateTxIoPk)
+            .ok_or(HarvestError::NoCandidateTxIoPk)?;
+        seismic_attestation_rpc::check_tx_io_pk_width(&tx_io_pk)
+            .map_err(HarvestError::CandidateTxIoPk)?;
+        Ok(tx_io_pk)
     }
 
     /// A per-request stat of the tmpfs path is the freshest possible check.
