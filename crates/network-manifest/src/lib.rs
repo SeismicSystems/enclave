@@ -123,11 +123,11 @@ pub struct NetworkManifestV1 {
     /// It is the founding key, never "the current key": later epochs and root
     /// versions are anchored elsewhere.
     ///
-    /// 33-byte compressed SEC1 secp256k1 point. Only the encoding is checked,
-    /// here and in the custodian, which compares bytes: a pin that is not a
-    /// curve point matches no candidate.
-    #[serde(deserialize_with = "compressed_secp256k1_point")]
-    pub founding_tx_io_pk: [u8; 33],
+    /// The KEM encapsulation key, opaque here. Only the hex encoding is
+    /// checked, here and in the custodian, which compares bytes: a pin that
+    /// is not a key some root key derives matches no candidate.
+    #[serde(deserialize_with = "hex_bytes")]
+    pub founding_tx_io_pk: Vec<u8>,
 }
 
 /// Execution-layer (reth) identity.
@@ -256,17 +256,16 @@ fn hex_20<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 20], D::Err
     decode_fixed_hex(deserializer)
 }
 
-fn compressed_secp256k1_point<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<[u8; 33], D::Error> {
-    let bytes: [u8; 33] = decode_fixed_hex(deserializer)?;
-    if !matches!(bytes[0], 0x02 | 0x03) {
-        return Err(serde::de::Error::custom(format!(
-            "expected a compressed secp256k1 point (0x02 or 0x03 prefix), got prefix {:#04x}",
-            bytes[0]
-        )));
+fn hex_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    let s = String::deserialize(deserializer)?;
+    let digits = s.strip_prefix("0x").ok_or_else(|| {
+        serde::de::Error::custom(format!("expected 0x-prefixed hex string, got {s:?}"))
+    })?;
+    if digits.is_empty() {
+        return Err(serde::de::Error::custom("empty founding tx-io public key"));
     }
-    Ok(bytes)
+    hex::decode(digits)
+        .map_err(|err| serde::de::Error::custom(format!("expected hex string, got {s:?}: {err}")))
 }
 
 fn decode_fixed_hex<'de, D: Deserializer<'de>, const N: usize>(

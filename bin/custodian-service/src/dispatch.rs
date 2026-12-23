@@ -26,14 +26,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::GetTxIoSecretKey { epoch } => state
             .with_custodian(|custodian| {
                 Response::TxIoSecretKey(TxIoSecretKeyBytes {
-                    sk: custodian.get_tx_io_sk(epoch).secret_bytes(),
+                    sk: *custodian.get_tx_io_sk(epoch).as_bytes(),
                 })
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetTxIoPublicKey { epoch } => state
             .with_custodian(|custodian| {
                 Response::TxIoPublicKey(TxIoPublicKeyBytes {
-                    pk: custodian.get_tx_io_pk(epoch).serialize(),
+                    pk: custodian.get_tx_io_pk(epoch),
                 })
             })
             .unwrap_or(Response::RootKeyAbsent),

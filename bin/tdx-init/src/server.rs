@@ -7,6 +7,7 @@ use axum::{
     response::Response,
     routing::post,
 };
+use seismic_crypto::pq::{Kem, TxKem};
 use seismic_custodian_ipc::candidate_tx_io_pk;
 use std::path::Path;
 use std::sync::Arc;
@@ -81,6 +82,7 @@ async fn handle_config(State(state): State<AppState>, body: String) -> Result<Re
         network.manifest().summit.namespace,
         network.network_id(),
     );
+    check_founding_tx_io_pk_width(&network.manifest().founding_tx_io_pk)?;
     crate::peers::derive_peer_lists(
         &config.node,
         &config.network.bootnodes,
@@ -106,6 +108,21 @@ async fn handle_config(State(state): State<AppState>, body: String) -> Result<Re
         )
             .into_response()),
     }
+}
+
+/// The manifest schema keeps `founding_tx_io_pk` opaque, so a pin of the
+/// wrong width parses: a pre-KEM 33-byte secp256k1 key, or a truncated value.
+/// No candidate can equal such a pin, so every founder would discard its
+/// candidate and wait for a root key that nobody holds. Fail the POST instead,
+/// while the operator can still fix the manifest.
+fn check_founding_tx_io_pk_width(pin: &[u8]) -> Result<()> {
+    if pin.len() != TxKem::ENCAPSULATION_KEY_LEN {
+        return Err(TdxInitError::FoundingTxIoPkWidth {
+            found: pin.len(),
+            expected: TxKem::ENCAPSULATION_KEY_LEN,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

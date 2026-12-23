@@ -3,7 +3,7 @@
 //! Everything crosses the wire as raw bytes — fixed-size arrays for keys and
 //! digests, `Vec<u8>` for variable-length blobs — tagged `serde_bytes` so CBOR
 //! encodes them as native byte strings. Callers convert to typed keys
-//! (`secp256k1`, `aes-gcm`, `seismic_crypto::RngIkm`) at their own boundary;
+//! (`seismic_crypto::pq`, `aes-gcm`, `seismic_crypto::RngIkm`) at their own boundary;
 //! see the crate-level boundary rule.
 //!
 //! Key-fetch methods are deliberately one-per-purpose, never bundled: the
@@ -23,7 +23,7 @@ pub enum Request {
     Ping,
 
     // ==================== Purpose-key access ====================
-    /// Derive this epoch's tx-io ECDH secret key (TxSeismic calldata
+    /// Derive this epoch's tx-io KEM secret key (TxSeismic calldata
     /// encryption); the caller derives the public key from it. Epochs are
     /// fixed at 0 until a consensus-driven manual rotation exists; same for
     /// the other purposes below.
@@ -189,14 +189,15 @@ impl Response {
     }
 }
 
-/// secp256k1 tx-io secret key as raw bytes. Zeroized on drop.
+/// tx-io KEM secret key as its 64-byte key-generation seed. Zeroized on drop.
 ///
-/// Only the secret half crosses the wire: the caller derives the public key
-/// from it, so a mismatched pair is unrepresentable.
+/// Only the seed crosses the wire: the caller expands it into the key pair
+/// (`seismic_crypto::pq::TxKem::keypair_from_seed`), so a mismatched pair is
+/// unrepresentable.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct TxIoSecretKeyBytes {
     #[serde(with = "serde_bytes")]
-    pub sk: [u8; 32],
+    pub sk: [u8; 64],
 }
 
 // Manual Debug so a stray `{:?}` on a response can't log the secret.
@@ -211,9 +212,9 @@ impl fmt::Debug for TxIoSecretKeyBytes {
 /// Public half of a tx-io keypair, returned to the attestation service.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxIoPublicKeyBytes {
-    /// 33-byte compressed SEC1 public key.
+    /// The KEM encapsulation key, opaque to this crate.
     #[serde(with = "serde_bytes")]
-    pub pk: [u8; 33],
+    pub pk: Vec<u8>,
 }
 
 /// Opaque correlation token for one requester-side root-key bootstrap attempt.
