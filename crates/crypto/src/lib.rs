@@ -202,7 +202,7 @@ impl AesKeyDomain {
             // Same pre domain-separation label, kept for backward compatibility.
             // Shared with TxRequest; see above.
             Self::EcdhPrecompile => b"aes-gcm key",
-            Self::RootKeyWrap => b"seismic/root-key-wrap/aes-256-gcm/v1",
+            Self::RootKeyWrap => b"seismic/root-key-wrap/ml-kem-768/aes-256-gcm/v2",
         }
     }
 }
@@ -432,7 +432,7 @@ mod tests {
             ),
             (
                 AesKeyDomain::RootKeyWrap,
-                "f48820f0d247f5841a1d91fe1c48f590e0172cac4bec879d2dcdf04e9d1f7647",
+                "b29b0ac0e8cb004fc892c7e5ea293fa4ea387aa67df7d5243192c9036a039f1c",
             ),
         ];
         for (domain, expected) in vectors {

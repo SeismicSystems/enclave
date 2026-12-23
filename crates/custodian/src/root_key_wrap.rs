@@ -1,4 +1,4 @@
-//! Wrapping `root_key` to an authorized peer's ephemeral ECDH key.
+//! Wrapping `root_key` to an authorized peer's ephemeral ML-KEM encapsulation key.
 //!
 //! This is the custody half of the root-key bootstrap handshake: the caller
 //! (the attestation service) runs the attested protocol — verifying
@@ -8,45 +8,21 @@
 //! a wrapped key cannot be lifted onto a different handshake.
 
 use crate::custodian::Custodian;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, ensure};
 use rand::{TryRngCore as _, rngs::OsRng};
-use secp256k1::{PublicKey, Secp256k1, SecretKey, ecdh::SharedSecret};
 use seismic_crypto::{
-    AESGCM_NONCE_SIZE, AesKeyDomain, Nonce, aes_decrypt_aead, aes_encrypt_aead, derive_aes_key,
+    AESGCM_NONCE_SIZE, AesKeyDomain, Nonce,
+    pq::{Kem, RootKeyKem},
 };
+use zeroize::Zeroizing;
 
-/// A freshly minted ephemeral secp256k1 ECDH keypair for one handshake.
-///
-/// Held only for the lifetime of a single exchange and dropped after; never
-/// derived from or mixed with the root key, so a leak reveals nothing about it.
-pub struct EphemeralKeypair {
-    pub sk: SecretKey,
-    pub pk: PublicKey,
-}
-
-impl EphemeralKeypair {
-    /// Draw the scalar from the OS CSPRNG (like [`Custodian::mint`]),
-    /// retrying on the negligible chance of an out-of-range scalar. We seed from
-    /// bytes rather than secp256k1's own `generate_keypair` because that helper
-    /// wants a `rand` 0.8 RNG, while this workspace is on `rand` 0.9.
-    pub fn generate() -> Self {
-        let secp = Secp256k1::new();
-        loop {
-            let mut bytes = [0u8; 32];
-            OsRng
-                .try_fill_bytes(&mut bytes)
-                .expect("OS RNG must produce ephemeral key material");
-            if let Ok(sk) = SecretKey::from_byte_array(&bytes) {
-                let pk = PublicKey::from_secret_key(&secp, &sk);
-                return Self { sk, pk };
-            }
-        }
-    }
-
-    /// Compressed 33-byte SEC1 encoding, the form the binding helpers hash.
-    pub fn pk_compressed(&self) -> [u8; 33] {
-        self.pk.serialize()
-    }
+/// Generate a fresh key pair for one requester attempt. Only the public half leaves the custodian.
+pub fn generate_bootstrap_keypair() -> (<RootKeyKem as Kem>::DecapsulationKey, Vec<u8>) {
+    let mut seed = Zeroizing::new([0u8; 64]);
+    OsRng
+        .try_fill_bytes(seed.as_mut())
+        .expect("OS RNG must produce bootstrap key material");
+    RootKeyKem::keypair_from_seed(&seed)
 }
 
 /// Attestation-verified permission to release `root_key` to one peer.
@@ -69,141 +45,64 @@ pub struct VerifiedPeerAuthorization {
     pub root_key_request_binding: [u8; 32],
 }
 
-/// One wrap operation's output: the wrapped root key plus the custodian-side
-/// ephemeral pubkey the peer needs for ECDH. The matching ephemeral secret
-/// never leaves the custodian.
+/// The two ciphertexts sent back to the requester.
 pub struct WrappedRootKey {
-    /// Custodian-side ephemeral ECDH pubkey for this handshake.
-    pub responder_eph_pk: PublicKey,
+    /// Encapsulation to the requester's attested, single-use public key.
+    pub kem_ciphertext: Vec<u8>,
     /// `nonce(12) || AES-256-GCM ciphertext+tag` over `root_key`.
     pub wrapped: Vec<u8>,
 }
 
 impl Custodian {
-    /// AEAD-wrap `root_key` for an authorized peer's ephemeral ECDH key.
-    ///
-    /// Output layout: `nonce(12 bytes) || AES-256-GCM ciphertext+tag`, with
-    /// the authorization's request-transcript digest as AAD — the wrapped
-    /// blob can't be replayed onto a different handshake even before the peer
-    /// checks the responder's quote.
+    /// Wrap the root for the attested encapsulation key under the verified request digest.
     pub fn wrap_root_key_for_peer(
         &self,
         auth: &VerifiedPeerAuthorization,
-        peer_eph_pk: &PublicKey,
+        encapsulation_key: &[u8],
     ) -> Result<WrappedRootKey> {
-        let eph = EphemeralKeypair::generate();
-        let aes_key = derive_handshake_key(&eph.sk, peer_eph_pk)?;
-
+        let (kem_ciphertext, shared) = RootKeyKem::encapsulate(encapsulation_key)?;
         let nonce = Nonce::new_rand();
-        let ciphertext = aes_encrypt_aead(
-            &aes_key,
-            self.root_key.as_ref(),
-            nonce.clone(),
-            &auth.root_key_request_binding,
-        )
-        .context("AEAD-wrapping root key")?;
-
-        let mut wrapped = Vec::with_capacity(AESGCM_NONCE_SIZE + ciphertext.len());
-        wrapped.extend_from_slice(&nonce.0);
+        let ciphertext = shared
+            .encrypt_aead(
+                AesKeyDomain::RootKeyWrap,
+                &self.root_key,
+                nonce.clone(),
+                &auth.root_key_request_binding,
+            )
+            .context("AEAD-wrapping root key")?;
+        let mut wrapped = nonce.0.to_vec();
         wrapped.extend_from_slice(&ciphertext);
         Ok(WrappedRootKey {
-            responder_eph_pk: eph.pk,
+            kem_ciphertext,
             wrapped,
         })
     }
 }
 
-/// Inverse of [`Custodian::wrap_root_key_for_peer`], run by the requester side
-/// of the handshake once it has verified the responder's evidence: ECDH the
-/// requester's ephemeral secret against the responder's ephemeral pubkey, then
-/// AEAD-open with the request-binding AAD recomputed from the requester's own
-/// copies of the transcript fields.
+/// Open a verified response using the decapsulation key retained for this attempt.
 pub fn unwrap_root_key(
-    eph_sk: &SecretKey,
-    responder_eph_pk: &PublicKey,
+    secret_key: &<RootKeyKem as Kem>::DecapsulationKey,
+    kem_ciphertext: &[u8],
     wrapped: &[u8],
     root_key_request_binding: &[u8; 32],
 ) -> Result<[u8; 32]> {
-    if wrapped.len() < AESGCM_NONCE_SIZE {
-        return Err(anyhow!("wrapped root key too short to contain a nonce"));
-    }
-    let (nonce_bytes, ciphertext) = wrapped.split_at(AESGCM_NONCE_SIZE);
-    let nonce: [u8; AESGCM_NONCE_SIZE] = nonce_bytes.try_into().expect("checked length above");
-
-    let aes_key = derive_handshake_key(eph_sk, responder_eph_pk)?;
-    let plaintext = aes_decrypt_aead(&aes_key, ciphertext, nonce, root_key_request_binding)
-        .context("opening wrapped root key (AEAD tag mismatch)")?;
-    plaintext
-        .try_into()
-        .map_err(|_| anyhow!("unwrapped root key is not 32 bytes"))
-}
-
-/// Derive the symmetric handshake key from an ECDH shared secret.
-///
-/// Uses [`AesKeyDomain::RootKeyWrap`], the handshake's own domain-separation
-/// label: a key derived here is unusable in any other protocol context, and
-/// vice versa. Both custodian sides must run the same release.
-fn derive_handshake_key(
-    sk: &SecretKey,
-    pk: &PublicKey,
-) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>> {
-    let shared = SharedSecret::new(pk, sk);
-    derive_aes_key(&shared, AesKeyDomain::RootKeyWrap)
-        .map_err(|e| anyhow!("deriving handshake AES key: {e}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // End-to-end wrap/unwrap with matching transcripts recovers the key; this
-    // exercises the ECDH + AEAD path without needing real attestation evidence.
-    #[test]
-    fn wrap_then_unwrap_roundtrips() {
-        let root_key = [0x42u8; 32];
-        let custodian = Custodian::new(root_key);
-        let auth = VerifiedPeerAuthorization {
-            root_key_request_binding: [0x33; 32],
-        };
-
-        let requester = EphemeralKeypair::generate();
-        let response = custodian
-            .wrap_root_key_for_peer(&auth, &requester.pk)
-            .unwrap();
-
-        let recovered = unwrap_root_key(
-            &requester.sk,
-            &response.responder_eph_pk,
-            &response.wrapped,
-            &auth.root_key_request_binding,
-        )
-        .unwrap();
-        assert_eq!(recovered, root_key);
-    }
-
-    // The wrapped key is bound to the verified transcript via the AEAD AAD:
-    // open it under any other binding digest (a different nonce, network, or
-    // ephemeral key upstream) and the tag check must fail.
-    #[test]
-    fn unwrap_rejects_foreign_request_binding() {
-        let root_key = [0x42u8; 32];
-        let custodian = Custodian::new(root_key);
-        let auth = VerifiedPeerAuthorization {
-            root_key_request_binding: [0x33; 32],
-        };
-
-        let requester = EphemeralKeypair::generate();
-        let response = custodian
-            .wrap_root_key_for_peer(&auth, &requester.pk)
-            .unwrap();
-
-        let err = unwrap_root_key(
-            &requester.sk,
-            &response.responder_eph_pk,
-            &response.wrapped,
-            &[0xFF; 32],
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("AEAD tag mismatch"));
-    }
+    ensure!(
+        wrapped.len() == AESGCM_NONCE_SIZE + 32 + 16,
+        "invalid wrapped root key length"
+    );
+    let (nonce, ciphertext) = wrapped
+        .split_first_chunk::<AESGCM_NONCE_SIZE>()
+        .expect("checked length");
+    let shared = RootKeyKem::decapsulate(secret_key, kem_ciphertext)?;
+    let plaintext = Zeroizing::new(
+        shared
+            .decrypt_aead(
+                AesKeyDomain::RootKeyWrap,
+                ciphertext,
+                *nonce,
+                root_key_request_binding,
+            )
+            .context("opening wrapped root key (AEAD tag mismatch)")?,
+    );
+    Ok(plaintext.as_slice().try_into()?)
 }

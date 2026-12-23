@@ -168,7 +168,7 @@ fn answer_failure_kind(error: &AnswerError) -> Option<DenialKind> {
         // responder cannot change the answer.
         AnswerError::FoundingPolicyRetired => Some(DenialKind::ResponderMisconfigured),
         AnswerError::WrapRootKey { .. }
-        | AnswerError::ResponderEphemeralKey { .. }
+        | AnswerError::MalformedWrap
         | AnswerError::GenerateResponderEvidence { .. } => None,
     }
 }

@@ -10,39 +10,17 @@
 //! ```text
 //!   requester                                            responder
 //!   ---------                                            ---------
-//!   eph (sk_b, pk_b); nonce_b
-//!   q_b = quote over root_key_request_binding(
-//!             network_id, nonce_b, eph_pk_b)
-//!   ----  RootKeyRequest { nonce_b, eph_pk_b, q_b } --->
-//!                                          verify q_b, appraise the requester's
-//!                                          measurements (admission predicate),
-//!                                          recompute its binding from our own
-//!                                          network_id + the request fields
-//!                                          eph (sk_a, pk_a)
-//!                                          wrapped = AEAD_ECDH(eph_sk_a, eph_pk_b,
-//!                                                    root_key; aad = request binding)
-//!                                          q_a = quote over root_key_response_binding(
-//!                                                    network_id, nonce_b, eph_pk_a, wrapped)
-//!   <---  RootKeyResponse { eph_pk_a, wrapped, q_a }  ----
-//!   verify q_a; recompute response binding from
-//!   our network_id + nonce_b + eph_pk_a + wrapped;
-//!   ECDH(eph_sk_b, eph_pk_a) -> unwrap root_key
+//!   generate a one-use ML-KEM key pair and nonce
+//!   quote the network ID, nonce and encapsulation key
+//!   ----  RootKeyRequest { nonce_b, encapsulation_key, evidence } --->
+//!                                      verify request quote and admission
+//!                                      encapsulate to the quoted public key
+//!                                      wrap root with request digest as AAD
+//!                                      quote request digest and both ciphertexts
+//!   <---  RootKeyResponse { kem_ciphertext, wrapped, evidence }  ----
+//!   verify response quote against our own request
+//!   decapsulate, authenticate and open the wrapped root
 //! ```
-//!
-//! Why each field is in the transcript:
-//! - `network_id` — both sides verify the peer's binding against *their own*
-//!   id, so a quote minted on a clone network can't satisfy this one.
-//! - `nonce_b` — requester-fresh; ties the responder's quote to this exact
-//!   request so a captured response can't be replayed.
-//! - `eph_pk_b` / `eph_pk_a` — bind the ECDH inputs into the attested
-//!   transcript, so a MITM can't substitute its own ephemeral key and learn the
-//!   wrapped key.
-//! - `wrapped` (in the response binding) and the request binding (as AEAD AAD)
-//!   — bind the ciphertext to the handshake it belongs to.
-//!
-//! The root key itself only ever crosses the wire AEAD-wrapped under the
-//! ECDH-derived key; the AEAD tag plus the responder quote let the requester
-//! reject anything not produced by a genuine peer enclave for this request.
 //!
 //! This module runs in the network-facing attestation service and owns only
 //! the *evidence* side of the exchange: minting and verifying quotes over the
@@ -54,7 +32,6 @@
 
 use anyhow::{Context, Result};
 use rand::{TryRngCore as _, rngs::OsRng};
-use secp256k1::PublicKey;
 use seismic_attestation::{
     AdmissionPredicate, AttestationError, AttestationType, NetworkId,
     bindings::{
@@ -68,13 +45,13 @@ use seismic_custodian_ipc::{AdmittedOn, CustodianClient, IpcError, WrappedRootKe
 
 /// Requester step 1: build the request the booting node POSTs to a peer.
 ///
-/// `requester_eph_pk` is the public half of the ephemeral key the local
+/// `encapsulation_key` is the public half of the ephemeral key the local
 /// custodian retained for this bootstrap attempt
 /// (`CreateRootKeyBootstrapAttempt`); the matching secret never enters this
 /// process.
 pub fn build_root_key_request(
     network_id: &NetworkId,
-    requester_eph_pk: &PublicKey,
+    encapsulation_key: Vec<u8>,
     attestation_type: AttestationType,
 ) -> Result<RootKeyRequest> {
     let mut nonce_b = [0u8; 32];
@@ -82,13 +59,16 @@ pub fn build_root_key_request(
         .try_fill_bytes(&mut nonce_b)
         .expect("OS RNG must produce a handshake nonce");
 
-    let binding = root_key_request_binding(network_id, &nonce_b, &requester_eph_pk.serialize());
+    let encapsulation_key: [u8; _] = encapsulation_key
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid custodian encapsulation key length"))?;
+    let binding = root_key_request_binding(network_id, &nonce_b, &encapsulation_key);
     let evidence = generate_evidence(attestation_type, binding.binding64())
         .context("generating requester attestation evidence")?;
 
     Ok(RootKeyRequest {
         nonce_b,
-        eph_pk_b: *requester_eph_pk,
+        encapsulation_key,
         evidence,
     })
 }
@@ -119,11 +99,8 @@ pub enum AnswerError {
         #[source]
         source: IpcError,
     },
-    #[error("custodian returned an invalid responder ephemeral key: {source}")]
-    ResponderEphemeralKey {
-        #[source]
-        source: secp256k1::Error,
-    },
+    #[error("custodian returned a malformed wrapped root-key response")]
+    MalformedWrap,
     /// This responder could not attest its own half of the exchange.
     #[error("generating responder attestation evidence: {source}")]
     GenerateResponderEvidence {
@@ -153,7 +130,7 @@ pub async fn answer_root_key_request(
     //    recomputing the expected binding from *our* network_id + the
     //    request's claimed fields.
     let expected =
-        root_key_request_binding(network_id, &request.nonce_b, &request.eph_pk_b.serialize());
+        root_key_request_binding(network_id, &request.nonce_b, &request.encapsulation_key);
     let (_, admitted_on) =
         verify_evidence_with_predicate(request.evidence.clone(), expected.binding64(), admission)
             .await
@@ -164,25 +141,26 @@ pub async fn answer_root_key_request(
         custodian,
         admitted_on,
         expected,
-        request.eph_pk_b.serialize(),
+        request.encapsulation_key.to_vec(),
     )
     .await?;
-    let eph_pk_a = PublicKey::from_slice(&wrap.responder_eph_pk)
-        .map_err(|source| AnswerError::ResponderEphemeralKey { source })?;
+    let kem_ciphertext: [u8; _] = wrap
+        .kem_ciphertext
+        .try_into()
+        .map_err(|_| AnswerError::MalformedWrap)?;
+    let wrapped: [u8; _] = wrap
+        .wrapped
+        .try_into()
+        .map_err(|_| AnswerError::MalformedWrap)?;
 
-    // 3. Attest over the response transcript, committing to the ciphertext.
-    let binding = root_key_response_binding(
-        network_id,
-        &request.nonce_b,
-        &wrap.responder_eph_pk,
-        &wrap.wrapped,
-    );
+    // 3. Commit to the verified request and both ciphertexts.
+    let binding = root_key_response_binding(&expected, &kem_ciphertext, &wrapped);
     let evidence = generate_evidence(attestation_type, binding64_from_digest32(binding))
         .map_err(|source| AnswerError::GenerateResponderEvidence { source })?;
 
     Ok(RootKeyResponse {
-        eph_pk_a,
-        wrapped: wrap.wrapped,
+        kem_ciphertext,
+        wrapped,
         evidence,
     })
 }
@@ -198,10 +176,10 @@ pub(crate) async fn wrap_for_admitted_requester(
     custodian: &mut CustodianClient,
     admitted_on: AdmittedOn,
     request_binding: RootKeyRequestBinding,
-    requester_eph_pk: [u8; 33],
+    encapsulation_key: Vec<u8>,
 ) -> Result<WrappedRootKeyBytes, AnswerError> {
     custodian
-        .wrap_root_key(request_binding.into_bytes(), requester_eph_pk, admitted_on)
+        .wrap_root_key(request_binding.into_bytes(), encapsulation_key, admitted_on)
         .await
         .map_err(|source| match source {
             IpcError::FoundingPolicyRetired => AnswerError::FoundingPolicyRetired,
@@ -225,13 +203,11 @@ pub async fn verify_root_key_response(
     network_id: &NetworkId,
     admission: &impl AdmissionPredicate<Admitted = ()>,
 ) -> Result<RootKeyRequestBinding> {
-    // Verify the responder's quote: recompute the response binding from our
-    // own network_id + the nonce we chose + the responder's ephemeral key +
-    // the exact ciphertext. A tampered field or a foreign network fails here.
+    let request_binding =
+        root_key_request_binding(network_id, &request.nonce_b, &request.encapsulation_key);
     let expected = root_key_response_binding(
-        network_id,
-        &request.nonce_b,
-        &response.eph_pk_a.serialize(),
+        &request_binding,
+        &response.kem_ciphertext,
         &response.wrapped,
     );
     verify_evidence_with_predicate(
@@ -242,9 +218,5 @@ pub async fn verify_root_key_response(
     .await
     .context("verifying responder attestation evidence")?;
 
-    Ok(root_key_request_binding(
-        network_id,
-        &request.nonce_b,
-        &request.eph_pk_b.serialize(),
-    ))
+    Ok(request_binding)
 }
