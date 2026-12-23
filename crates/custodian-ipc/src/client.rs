@@ -109,13 +109,13 @@ impl CustodianClient {
     pub async fn wrap_root_key(
         &mut self,
         root_key_request_binding: [u8; 32],
-        peer_eph_pk: [u8; 33],
+        encapsulation_key: Vec<u8>,
         admitted_on: AdmittedOn,
     ) -> Result<WrappedRootKeyBytes, IpcError> {
         match self
             .call(&Request::WrapRootKey {
                 root_key_request_binding,
-                peer_eph_pk,
+                encapsulation_key,
                 admitted_on,
             })
             .await?
@@ -139,14 +139,14 @@ impl CustodianClient {
         &mut self,
         attempt_id: AttemptId,
         root_key_request_binding: [u8; 32],
-        responder_eph_pk: [u8; 33],
+        kem_ciphertext: Vec<u8>,
         wrapped_root_key: Vec<u8>,
     ) -> Result<InstallRootKeyFromVerifiedBootstrapResponseResult, IpcError> {
         match self
             .call(&Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id,
                 root_key_request_binding,
-                responder_eph_pk,
+                kem_ciphertext,
                 wrapped_root_key,
             })
             .await?

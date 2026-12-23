@@ -10,7 +10,7 @@
 //! *through* the socket. It retains at most one requester-side bootstrap
 //! attempt and installs the root key from a verified, wrapped bootstrap
 //! response, but only a key that derives the pinned `tx_io_pk@0`. The
-//! requester's ephemeral ECDH secret never leaves this process — the
+//! requester's ephemeral decapsulation key never leaves this process — the
 //! network-facing attestation service drives the evidence exchange and sees
 //! only the public half.
 //!
@@ -29,11 +29,10 @@
 //! state is held here, next to the key, so the only way to reset it is to lose
 //! the key.
 
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, ensure};
 use rand::{TryRngCore as _, rngs::OsRng};
-use secp256k1::PublicKey;
-use seismic_crypto::pq::{Kem, TxKem};
-use seismic_custodian::{Custodian, EphemeralKeypair, unwrap_root_key};
+use seismic_crypto::pq::{Kem, RootKeyKem, TxKem};
+use seismic_custodian::{Custodian, generate_bootstrap_keypair, unwrap_root_key};
 use seismic_custodian_ipc::{AdmittedOn, AttemptId};
 use seismic_network_manifest::NetworkManifestV1;
 use std::path::{Path, PathBuf};
@@ -104,14 +103,14 @@ pub enum WrapGate<T> {
 /// exactly one exchange, addressed by an opaque id.
 struct PendingAttempt {
     id: AttemptId,
-    eph: EphemeralKeypair,
+    decapsulation_key: <RootKeyKem as Kem>::DecapsulationKey,
 }
 
 /// Outcome of [`CustodianState::create_bootstrap_attempt`].
 pub enum CreateAttemptOutcome {
     Created {
         attempt_id: AttemptId,
-        requester_eph_pk: [u8; 33],
+        encapsulation_key: Vec<u8>,
     },
     RootKeyAlreadyPresent,
     /// The candidate could not be resolved: the manifest is missing, does
@@ -130,7 +129,7 @@ pub enum InstallOutcome {
     /// No retained attempt matches the id: none was created, a newer attempt
     /// replaced it, or a previous install consumed it.
     UnknownAttempt,
-    /// The wrapped key failed to open (bad point or AEAD mismatch). The
+    /// The wrapped key failed to open (invalid KEM ciphertext or AEAD tag). The
     /// matching attempt is consumed: a retry must start a fresh exchange, so
     /// a failed one leaks nothing reusable.
     InstallFailed(anyhow::Error),
@@ -290,13 +289,15 @@ impl CustodianState {
                 OsRng
                     .try_fill_bytes(&mut id)
                     .expect("OS RNG must produce an attempt id");
-                let eph = EphemeralKeypair::generate();
-                let requester_eph_pk = eph.pk_compressed();
+                let (decapsulation_key, encapsulation_key) = generate_bootstrap_keypair();
                 let id = AttemptId(id);
-                *attempt = Some(PendingAttempt { id, eph });
+                *attempt = Some(PendingAttempt {
+                    id,
+                    decapsulation_key,
+                });
                 CreateAttemptOutcome::Created {
                     attempt_id: id,
-                    requester_eph_pk,
+                    encapsulation_key,
                 }
             }
         }
@@ -317,7 +318,7 @@ impl CustodianState {
         &self,
         attempt_id: AttemptId,
         root_key_request_binding: [u8; 32],
-        responder_eph_pk: [u8; 33],
+        kem_ciphertext: &[u8],
         wrapped_root_key: &[u8],
     ) -> InstallOutcome {
         let mut state = self.lock();
@@ -336,17 +337,9 @@ impl CustodianState {
             },
         };
 
-        let responder_pk = match PublicKey::from_slice(&responder_eph_pk) {
-            Ok(pk) => pk,
-            Err(e) => {
-                return InstallOutcome::InstallFailed(anyhow!(
-                    "responder_eph_pk is not a valid compressed secp256k1 point: {e}"
-                ));
-            }
-        };
         let root_key = match unwrap_root_key(
-            &attempt.eph.sk,
-            &responder_pk,
+            &attempt.decapsulation_key,
+            kem_ciphertext,
             wrapped_root_key,
             &root_key_request_binding,
         ) {

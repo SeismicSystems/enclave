@@ -8,7 +8,6 @@
 //! which a joining node acquires its root key.
 
 use crate::state::{CreateAttemptOutcome, CustodianState, InstallOutcome, WrapGate};
-use anyhow::Context as _;
 use seismic_custodian::{Custodian, VerifiedPeerAuthorization};
 use seismic_custodian_ipc::{
     Request, Response, RngIkmBytes, RootKeyBootstrapAttemptBytes, SnapshotKeyBytes,
@@ -54,12 +53,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::CreateRootKeyBootstrapAttempt => match state.create_bootstrap_attempt() {
             CreateAttemptOutcome::Created {
                 attempt_id,
-                requester_eph_pk,
+                encapsulation_key,
             } => {
                 info!("retained a fresh root-key bootstrap attempt");
                 Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
                     attempt_id,
-                    requester_eph_pk,
+                    encapsulation_key,
                 })
             }
             CreateAttemptOutcome::RootKeyAlreadyPresent => Response::RootKeyAlreadyPresent,
@@ -84,10 +83,10 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         },
         Request::WrapRootKey {
             root_key_request_binding,
-            peer_eph_pk,
+            encapsulation_key,
             admitted_on,
         } => match state.with_custodian_for_wrap(admitted_on, |custodian| {
-            wrap_root_key(custodian, root_key_request_binding, &peer_eph_pk)
+            wrap_root_key(custodian, root_key_request_binding, &encapsulation_key)
         }) {
             WrapGate::RootKeyAbsent => Response::RootKeyAbsent,
             WrapGate::FoundingPolicyRetired => {
@@ -112,12 +111,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::InstallRootKeyFromVerifiedBootstrapResponse {
             attempt_id,
             root_key_request_binding,
-            responder_eph_pk,
+            kem_ciphertext,
             wrapped_root_key,
         } => match state.install_root_key(
             attempt_id,
             root_key_request_binding,
-            responder_eph_pk,
+            &kem_ciphertext,
             &wrapped_root_key,
         ) {
             InstallOutcome::Installed => {
@@ -162,16 +161,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
 fn wrap_root_key(
     custodian: &Custodian,
     root_key_request_binding: [u8; 32],
-    peer_eph_pk: &[u8; 33],
+    encapsulation_key: &[u8],
 ) -> anyhow::Result<WrappedRootKeyBytes> {
-    let peer_pk = secp256k1::PublicKey::from_slice(peer_eph_pk)
-        .context("peer_eph_pk is not a valid compressed secp256k1 point")?;
     let auth = VerifiedPeerAuthorization {
         root_key_request_binding,
     };
-    let wrapped = custodian.wrap_root_key_for_peer(&auth, &peer_pk)?;
+    let wrapped = custodian.wrap_root_key_for_peer(&auth, encapsulation_key)?;
     Ok(WrappedRootKeyBytes {
-        responder_eph_pk: wrapped.responder_eph_pk.serialize(),
+        kem_ciphertext: wrapped.kem_ciphertext,
         wrapped: wrapped.wrapped,
     })
 }

@@ -23,5 +23,5 @@ mod root_key_wrap; // over the network, AEAD-wrapped to an attested peer
 
 pub use custodian::{Custodian, TxIoSeed};
 pub use root_key_wrap::{
-    EphemeralKeypair, VerifiedPeerAuthorization, WrappedRootKey, unwrap_root_key,
+    VerifiedPeerAuthorization, WrappedRootKey, generate_bootstrap_keypair, unwrap_root_key,
 };
