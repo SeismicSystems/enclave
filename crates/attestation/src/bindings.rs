@@ -166,27 +166,25 @@ mod tests {
 
         let mut tx_io_pk = [0x22; 33];
         tx_io_pk[0] = 0x02;
-        let mut eph_pk_b = [0x44; 33];
-        eph_pk_b[0] = 0x02;
-        let mut eph_pk_a = [0x55; 33];
-        eph_pk_a[0] = 0x02;
+        let encapsulation_key = [0x44; 1184];
+        let kem_ciphertext = [0x55; 1088];
+        let request = root_key_request_binding(&network_id, &nonce, &encapsulation_key);
 
         assert_eq!(
             hex::encode(tx_io_binding(&network_id, &tx_io_pk, 7)),
             "226d77df41e0a51c6173fdbc58df2302aeea627a9051c051afc861ebc4a16f46"
         );
         assert_eq!(
-            hex::encode(root_key_request_binding(&network_id, &nonce, &eph_pk_b).as_bytes()),
-            "1c4e440a61093dcbc3574a938cc545b8807cdd87529202e6761d01c58aae0184"
+            hex::encode(request.as_bytes()),
+            "de296f8cfa6bee238aa606900868592f0cf1c87830bc1db0b0f04897574640c7"
         );
         assert_eq!(
             hex::encode(root_key_response_binding(
-                &network_id,
-                &nonce,
-                &eph_pk_a,
+                &request,
+                &kem_ciphertext,
                 b"wrapped"
             )),
-            "2ac4df85ca3f07ca8f279bd6aea9db824e8481f776178e051439c92118782eee"
+            "dcea1f1da7a5a25b810d27010b5b018482bee5ceb76c6f70d0fb5e0bc0e0a702"
         );
         assert_eq!(
             hex::encode(deploy_verification_binding(&network_id, &[0x66; 32])),
@@ -206,13 +204,18 @@ mod tests {
     #[test]
     fn bindings_diverge_across_networks() {
         let nonce = [0x33; 32];
-        let mut eph_pk_b = [0x44; 33];
-        eph_pk_b[0] = 0x02;
+        let encapsulation_key = [0x44; 1184];
 
-        let binding_net_a =
-            root_key_request_binding(&NetworkId::from_bytes([0xAA; 32]), &nonce, &eph_pk_b);
-        let binding_net_b =
-            root_key_request_binding(&NetworkId::from_bytes([0xBB; 32]), &nonce, &eph_pk_b);
+        let binding_net_a = root_key_request_binding(
+            &NetworkId::from_bytes([0xAA; 32]),
+            &nonce,
+            &encapsulation_key,
+        );
+        let binding_net_b = root_key_request_binding(
+            &NetworkId::from_bytes([0xBB; 32]),
+            &nonce,
+            &encapsulation_key,
+        );
         assert_ne!(binding_net_a, binding_net_b);
     }
 

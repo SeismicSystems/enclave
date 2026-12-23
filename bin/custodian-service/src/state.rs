@@ -453,28 +453,27 @@ mod tests {
     }
 
     /// Responder side of the handshake, straight against the library.
-    fn wrap_for(responder: &Custodian, requester_eph_pk: [u8; 33]) -> ([u8; 33], Vec<u8>) {
-        let pk = PublicKey::from_slice(&requester_eph_pk).expect("valid requester point");
+    fn wrap_for(responder: &Custodian, encapsulation_key: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
         let wrapped = responder
             .wrap_root_key_for_peer(
                 &VerifiedPeerAuthorization {
                     root_key_request_binding: BINDING,
                 },
-                &pk,
+                &encapsulation_key,
             )
             .expect("wrap");
-        (wrapped.responder_eph_pk.serialize(), wrapped.wrapped)
+        (wrapped.kem_ciphertext, wrapped.wrapped)
     }
 
-    fn created(state: &CustodianState) -> (AttemptId, [u8; 33]) {
+    fn created(state: &CustodianState) -> (AttemptId, Vec<u8>) {
         let CreateAttemptOutcome::Created {
             attempt_id,
-            requester_eph_pk,
+            encapsulation_key,
         } = state.create_bootstrap_attempt()
         else {
             panic!("expected a created attempt");
         };
-        (attempt_id, requester_eph_pk)
+        (attempt_id, encapsulation_key)
     }
 
     /// The deployment contract with setup-persistent-luks: 64 raw bytes
@@ -495,7 +494,7 @@ mod tests {
             CreateAttemptOutcome::RootKeyAlreadyPresent
         ));
         assert!(matches!(
-            state.install_root_key(AttemptId([0; 32]), BINDING, [0; 33], &[]),
+            state.install_root_key(AttemptId([0; 32]), BINDING, &[0; 33], &[]),
             InstallOutcome::RootKeyAlreadyPresent
         ));
     }
@@ -506,7 +505,7 @@ mod tests {
         let state = awaiting(&luks);
         assert!(state.with_custodian(|_| ()).is_none());
         assert!(matches!(
-            state.install_root_key(AttemptId([0; 32]), BINDING, [0; 33], &[]),
+            state.install_root_key(AttemptId([0; 32]), BINDING, &[0; 33], &[]),
             InstallOutcome::UnknownAttempt
         ));
     }
@@ -531,10 +530,10 @@ mod tests {
         let responder = Custodian::new(ROOT_KEY);
         let state = awaiting(&luks);
 
-        let (attempt_id, requester_eph_pk) = created(&state);
-        let (responder_eph_pk, wrapped) = wrap_for(&responder, requester_eph_pk);
+        let (attempt_id, encapsulation_key) = created(&state);
+        let (kem_ciphertext, wrapped) = wrap_for(&responder, encapsulation_key);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::Installed
         ));
 
@@ -554,10 +553,10 @@ mod tests {
         let responder = Custodian::new(ROOT_KEY);
         let state = awaiting(&unwritable);
 
-        let (attempt_id, requester_eph_pk) = created(&state);
-        let (responder_eph_pk, wrapped) = wrap_for(&responder, requester_eph_pk);
+        let (attempt_id, encapsulation_key) = created(&state);
+        let (kem_ciphertext, wrapped) = wrap_for(&responder, encapsulation_key);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::LuksKeyfileWriteFailed(_)
         ));
         assert!(state.with_custodian(|_| ()).is_none());
@@ -570,16 +569,16 @@ mod tests {
         let state = awaiting(&luks);
 
         let (stale_id, _) = created(&state);
-        let (live_id, requester_eph_pk) = created(&state);
+        let (live_id, encapsulation_key) = created(&state);
         assert_ne!(stale_id, live_id);
 
-        let (responder_eph_pk, wrapped) = wrap_for(&responder, requester_eph_pk);
+        let (kem_ciphertext, wrapped) = wrap_for(&responder, encapsulation_key);
         assert!(matches!(
-            state.install_root_key(stale_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(stale_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::UnknownAttempt
         ));
         assert!(matches!(
-            state.install_root_key(live_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(live_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::Installed
         ));
     }
@@ -590,17 +589,17 @@ mod tests {
         let responder = Custodian::new(ROOT_KEY);
         let state = awaiting(&luks);
 
-        let (attempt_id, requester_eph_pk) = created(&state);
-        let (responder_eph_pk, wrapped) = wrap_for(&responder, requester_eph_pk);
+        let (attempt_id, encapsulation_key) = created(&state);
+        let (kem_ciphertext, wrapped) = wrap_for(&responder, encapsulation_key);
 
         // Wrapped under BINDING, opened under a foreign binding: AEAD fails.
         assert!(matches!(
-            state.install_root_key(attempt_id, [0xFF; 32], responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, [0xFF; 32], &kem_ciphertext, &wrapped),
             InstallOutcome::InstallFailed(_)
         ));
         // The attempt is gone: even the correct binding can't reuse it.
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::UnknownAttempt
         ));
         assert!(state.with_custodian(|_| ()).is_none());
@@ -642,10 +641,10 @@ mod tests {
         let (_dir, luks) = tmp_luks();
         let responder = Custodian::new(ROOT_KEY);
         let state = awaiting(&luks);
-        let (attempt_id, requester_eph_pk) = created(&state);
-        let (responder_eph_pk, wrapped) = wrap_for(&responder, requester_eph_pk);
+        let (attempt_id, encapsulation_key) = created(&state);
+        let (kem_ciphertext, wrapped) = wrap_for(&responder, encapsulation_key);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::Installed
         ));
 
@@ -665,12 +664,12 @@ mod tests {
     }
 
     #[test]
-    fn invalid_responder_point_fails_the_install() {
+    fn legacy_length_ciphertext_fails_the_install() {
         let (_dir, luks) = tmp_luks();
         let state = awaiting(&luks);
         let (attempt_id, _) = created(&state);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, [0; 33], &[0; 60]),
+            state.install_root_key(attempt_id, BINDING, &[0; 33], &[0; 60]),
             InstallOutcome::InstallFailed(_)
         ));
     }
@@ -733,7 +732,7 @@ mod tests {
         ));
         assert_eq!(state.retire_founding_policy(), None);
         assert!(matches!(
-            state.install_root_key(AttemptId([0; 32]), BINDING, [0; 33], &[]),
+            state.install_root_key(AttemptId([0; 32]), BINDING, &[0; 33], &[]),
             InstallOutcome::UnknownAttempt
         ));
         assert!(!dir.path().join("luks-keys").exists());
@@ -812,13 +811,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let state = configured_candidate([9u8; 32], dir.path());
 
-        let (attempt_id, requester_eph_pk) = created(&state);
+        let (attempt_id, encapsulation_key) = created(&state);
         assert!(state.with_custodian(|_| ()).is_none());
         assert!(!dir.path().join("luks-keys").exists());
 
-        let (responder_eph_pk, wrapped) = wrap_for(&Custodian::new(ROOT_KEY), requester_eph_pk);
+        let (kem_ciphertext, wrapped) = wrap_for(&Custodian::new(ROOT_KEY), encapsulation_key);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::Installed
         ));
         assert_eq!(
@@ -835,17 +834,17 @@ mod tests {
         let (_dir, luks) = tmp_luks();
         let state = awaiting(&luks);
 
-        let (attempt_id, requester_eph_pk) = created(&state);
-        let (responder_eph_pk, wrapped) = wrap_for(&Custodian::new([9u8; 32]), requester_eph_pk);
+        let (attempt_id, encapsulation_key) = created(&state);
+        let (kem_ciphertext, wrapped) = wrap_for(&Custodian::new([9u8; 32]), encapsulation_key);
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::NotPinned
         ));
         assert!(state.with_custodian(|_| ()).is_none());
         assert!(!luks.exists());
         // The attempt is consumed: the next try starts a fresh exchange.
         assert!(matches!(
-            state.install_root_key(attempt_id, BINDING, responder_eph_pk, &wrapped),
+            state.install_root_key(attempt_id, BINDING, &kem_ciphertext, &wrapped),
             InstallOutcome::UnknownAttempt
         ));
     }
