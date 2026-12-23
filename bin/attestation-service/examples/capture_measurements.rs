@@ -196,7 +196,7 @@ async fn tx_io_evidence(args: &Cli) -> anyhow::Result<(AttestationExchangeMessag
 
     let binding = binding64_from_digest32(tx_io_binding(
         &network_id,
-        &response.tx_io_pk.serialize(),
+        &response.tx_io_pk,
         response.epoch,
     ));
     Ok((response.evidence, binding))
@@ -215,10 +215,8 @@ fn harvest_evidence(
     let node_pk: [u8; 32] = decode_hex("node_public_key", &response.node_public_key)?;
     let consensus_pk: [u8; 48] =
         decode_hex("consensus_public_key", &response.consensus_public_key)?;
-    let candidate_tx_io_pk: [u8; 33] = decode_hex(
-        "candidate_tx_io_public_key",
-        &response.candidate_tx_io_public_key,
-    )?;
+    let candidate_tx_io_pk = hex::decode(&response.candidate_tx_io_public_key)
+        .context("candidate_tx_io_public_key is not valid hex")?;
     let binding = binding64_from_digest32(founding_keys_binding(
         &nonce,
         &node_pk,

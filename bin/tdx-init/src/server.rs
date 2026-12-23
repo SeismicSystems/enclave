@@ -7,6 +7,7 @@ use axum::{
     response::Response,
     routing::post,
 };
+use seismic_crypto::pq::{Kem, TxKem};
 use seismic_custodian_ipc::candidate_tx_io_pk;
 use std::path::Path;
 use std::sync::Arc;
@@ -81,6 +82,7 @@ async fn handle_config(State(state): State<AppState>, body: String) -> Result<Re
         network.manifest().summit.namespace,
         network.network_id(),
     );
+    check_founding_tx_io_pk_width(&network.manifest().founding_tx_io_pk)?;
     crate::peers::derive_peer_lists(
         &config.node,
         &config.network.bootnodes,
@@ -108,9 +110,44 @@ async fn handle_config(State(state): State<AppState>, body: String) -> Result<Re
     }
 }
 
+/// The manifest schema keeps `founding_tx_io_pk` opaque, so a pin of the
+/// wrong width parses: a pre-KEM 33-byte secp256k1 key, or a truncated value.
+/// No candidate can equal such a pin, so every founder would discard its
+/// candidate and wait for a root key that nobody holds. Fail the POST instead,
+/// while the operator can still fix the manifest.
+fn check_founding_tx_io_pk_width(pin: &[u8]) -> Result<()> {
+    if pin.len() != TxKem::ENCAPSULATION_KEY_LEN {
+        return Err(TdxInitError::FoundingTxIoPkWidth {
+            found: pin.len(),
+            expected: TxKem::ENCAPSULATION_KEY_LEN,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_founding_tx_io_pk_of_the_wrong_width_is_a_400() {
+        assert!(check_founding_tx_io_pk_width(&[0xab; TxKem::ENCAPSULATION_KEY_LEN]).is_ok());
+
+        // A pre-KEM compressed secp256k1 point, and off-by-one widths.
+        for len in [
+            33,
+            TxKem::ENCAPSULATION_KEY_LEN - 1,
+            TxKem::ENCAPSULATION_KEY_LEN + 1,
+        ] {
+            let err = check_founding_tx_io_pk_width(&vec![0x03; len]).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("founding_tx_io_pk is {len} bytes")),
+                "{err}"
+            );
+            assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+        }
+    }
 
     #[tokio::test]
     async fn a_bootnode_with_shell_syntax_is_a_400_and_consumes_nothing() {

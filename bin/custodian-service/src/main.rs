@@ -81,9 +81,9 @@ fn main() -> Result<()> {
     candidate_tx_io_pk::remove_stale(candidate_tx_io_pk_path)
         .with_context(|| format!("removing the stale {}", candidate_tx_io_pk_path.display()))?;
     let candidate = Custodian::mint()?;
-    let tx_io_pk = candidate.get_tx_io_pk(0).serialize();
+    let tx_io_pk = candidate.get_tx_io_pk(0);
     info!(
-        tx_io_pk = %hex::encode(tx_io_pk),
+        tx_io_pk = %hex::encode(&tx_io_pk),
         "minted a candidate root key; awaiting the manifest's pin"
     );
     candidate_tx_io_pk::write(candidate_tx_io_pk_path, &tx_io_pk)

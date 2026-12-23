@@ -127,12 +127,11 @@ pub(crate) fn derive_peer_lists(
 /// Whether the custodian's candidate, as its candidate tx_io_pk file names it,
 /// is the key the manifest pins. A missing file reads as `false`: the harvest
 /// cannot quote a box without one, so assemble cannot have pinned it.
-pub(crate) fn holds_pinned_candidate(
-    candidate_tx_io_pk_path: &Path,
-    pin: &[u8; 33],
-) -> Result<bool> {
-    Ok(candidate_tx_io_pk::read(candidate_tx_io_pk_path)?
-        .is_some_and(|candidate| candidate == *pin))
+pub(crate) fn holds_pinned_candidate(candidate_tx_io_pk_path: &Path, pin: &[u8]) -> Result<bool> {
+    Ok(
+        candidate_tx_io_pk::read(candidate_tx_io_pk_path)?
+            .is_some_and(|candidate| candidate == pin),
+    )
 }
 
 /// The consensus address this node advertises to the cohort (`summit.env`'s
@@ -303,7 +302,9 @@ mod tests {
         assert!(!holds_pinned_candidate(&path, &pin).unwrap(), "another key");
         candidate_tx_io_pk::write(&path, &pin).unwrap();
         assert!(holds_pinned_candidate(&path, &pin).unwrap());
-        std::fs::write(&path, "not json").unwrap();
+        // A directory in the file's place: present but unreadable.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
         assert!(matches!(
             holds_pinned_candidate(&path, &pin),
             Err(TdxInitError::CandidateTxIoPk(_))

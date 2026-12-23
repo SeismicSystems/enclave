@@ -12,6 +12,14 @@ pub(crate) enum TdxInitError {
     #[error(transparent)]
     InvalidNetwork(#[from] tdx_init_config::InvalidNetwork),
 
+    /// The manifest parses, but its pin is not the width of a tx-io key, so
+    /// no node's candidate can be the one it pins.
+    #[error(
+        "invalid network manifest: founding_tx_io_pk is {found} bytes, but a tx-io \
+         encapsulation key is {expected} bytes"
+    )]
+    FoundingTxIoPkWidth { found: usize, expected: usize },
+
     #[error("invalid peer config: {0}")]
     InvalidPeers(String),
 
@@ -33,6 +41,9 @@ impl IntoResponse for TdxInitError {
             // An operator config error: fail the deploy POST loudly rather
             // than surfacing at a later boot.
             TdxInitError::InvalidNetwork(e) => (StatusCode::BAD_REQUEST, with_sources(&e)),
+            e @ TdxInitError::FoundingTxIoPkWidth { .. } => {
+                (StatusCode::BAD_REQUEST, e.to_string())
+            }
             TdxInitError::InvalidPeers(msg) => (
                 StatusCode::BAD_REQUEST,
                 format!("invalid peer config: {msg}"),

@@ -17,6 +17,7 @@ description = "Standalone service process for the Seismic key custodian"
 workspace = true
 
 [dependencies]
+seismic-crypto.workspace = true
 seismic-custodian.workspace = true
 seismic-network-manifest.workspace = true
 # No `client` feature, so this binary links no tokio. See the CAUTION in
