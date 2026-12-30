@@ -508,7 +508,7 @@ mod tests {
         async fn the_founding_policy_stays_retired_across_callers() {
             let dir = tempfile::tempdir().expect("tempdir");
             let socket = spawn_host(with_root_key(&dir.path().join("luks-keys")), &dir);
-            let encapsulation_key = seismic_custodian::generate_bootstrap_keypair().1;
+            let encapsulation_key = seismic_custodian::generate_bootstrap_keypair().unwrap().1;
 
             let mut before = CustodianClient::connect(&socket).await.expect("connect");
             before

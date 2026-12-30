@@ -954,7 +954,7 @@ mod tests {
         let mut client = CustodianClient::connect(&custodian.socket)
             .await
             .expect("connect to custodian");
-        let encapsulation_key = generate_bootstrap_keypair().1;
+        let encapsulation_key = generate_bootstrap_keypair().unwrap().1;
         let request_binding = root_key_request_binding(
             &NetworkId::from_bytes([0x11; 32]),
             &[0x22; 32],
