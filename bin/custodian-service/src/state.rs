@@ -294,7 +294,10 @@ impl CustodianState {
                 if let Err(e) = OsRng.try_fill_bytes(&mut id) {
                     return CreateAttemptOutcome::KeyGenerationFailed(e.into());
                 }
-                let (decapsulation_key, encapsulation_key) = generate_bootstrap_keypair();
+                let (decapsulation_key, encapsulation_key) = match generate_bootstrap_keypair() {
+                    Ok(pair) => pair,
+                    Err(e) => return CreateAttemptOutcome::KeyGenerationFailed(e),
+                };
                 let id = AttemptId(id);
                 *attempt = Some(PendingAttempt {
                     id,
