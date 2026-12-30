@@ -31,10 +31,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetTxIoPublicKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::TxIoPublicKey(TxIoPublicKeyBytes {
-                    pk: custodian.get_tx_io_pk(epoch),
-                })
+            .with_custodian(|custodian| match custodian.get_tx_io_pk(epoch) {
+                Ok(pk) => Response::TxIoPublicKey(TxIoPublicKeyBytes { pk }),
+                Err(error) => {
+                    error!(?error, "transaction key derivation failed");
+                    Response::Error {
+                        message: "transaction key derivation failed".into(),
+                    }
+                }
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetRngIkm { epoch } => state
@@ -63,6 +67,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
                 })
             }
             CreateAttemptOutcome::RootKeyAlreadyPresent => Response::RootKeyAlreadyPresent,
+            CreateAttemptOutcome::KeyGenerationFailed(error) => {
+                error!(?error, "bootstrap key generation failed");
+                Response::Error {
+                    message: "bootstrap key generation failed".into(),
+                }
+            }
             CreateAttemptOutcome::ManifestUnreadable(error) => {
                 warn!(
                     ?error,
