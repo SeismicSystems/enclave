@@ -117,6 +117,8 @@ pub enum CreateAttemptOutcome {
     /// not parse, or pins a key of the wrong width. The candidate is kept, so
     /// a later call can resolve it.
     ManifestUnreadable(anyhow::Error),
+    /// No new attempt was created. A candidate whose key could not be derived is retained.
+    KeyGenerationFailed(anyhow::Error),
     /// The manifest pins the candidate, but the LUKS keyfile write failed.
     /// The candidate is kept, so a later call can retry the write.
     LuksKeyfileWriteFailed(anyhow::Error),
@@ -254,7 +256,10 @@ impl CustodianState {
                 Ok(founding_tx_io_pk) => founding_tx_io_pk,
                 Err(e) => return CreateAttemptOutcome::ManifestUnreadable(e),
             };
-            let pinned = candidate.get_tx_io_pk(0) == founding_tx_io_pk;
+            let pinned = match candidate.get_tx_io_pk(0) {
+                Ok(pk) => pk == founding_tx_io_pk,
+                Err(e) => return CreateAttemptOutcome::KeyGenerationFailed(e.into()),
+            };
             if pinned && let Err(e) = write_luks_keyfile(candidate, &self.luks_keyfile) {
                 return CreateAttemptOutcome::LuksKeyfileWriteFailed(e);
             }
@@ -286,10 +291,13 @@ impl CustodianState {
             RootKeyState::Present { .. } => CreateAttemptOutcome::RootKeyAlreadyPresent,
             RootKeyState::Absent { attempt, .. } => {
                 let mut id = [0u8; 32];
-                OsRng
-                    .try_fill_bytes(&mut id)
-                    .expect("OS RNG must produce an attempt id");
-                let (decapsulation_key, encapsulation_key) = generate_bootstrap_keypair();
+                if let Err(e) = OsRng.try_fill_bytes(&mut id) {
+                    return CreateAttemptOutcome::KeyGenerationFailed(e.into());
+                }
+                let (decapsulation_key, encapsulation_key) = match generate_bootstrap_keypair() {
+                    Ok(pair) => pair,
+                    Err(e) => return CreateAttemptOutcome::KeyGenerationFailed(e),
+                };
                 let id = AttemptId(id);
                 *attempt = Some(PendingAttempt {
                     id,
@@ -347,8 +355,10 @@ impl CustodianState {
             Err(e) => return InstallOutcome::InstallFailed(e),
         };
         let custodian = Custodian::new(root_key);
-        if custodian.get_tx_io_pk(0) != founding_tx_io_pk {
-            return InstallOutcome::NotPinned;
+        match custodian.get_tx_io_pk(0) {
+            Ok(pk) if pk != founding_tx_io_pk => return InstallOutcome::NotPinned,
+            Err(e) => return InstallOutcome::InstallFailed(e.into()),
+            Ok(_) => {}
         }
         // The handoff precedes the transition: a present root key always
         // implies the LUKS keyfile has been written.
@@ -419,7 +429,7 @@ mod tests {
         include_bytes!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
 
     fn fixture_founding_tx_io_pk() -> Vec<u8> {
-        Custodian::new(ROOT_KEY).get_tx_io_pk(0)
+        Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap()
     }
 
     fn tmp_luks() -> (tempfile::TempDir, PathBuf) {
@@ -769,7 +779,7 @@ mod tests {
         ));
         assert_luks_keyfile(&dir.path().join("luks-keys"));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0)),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(wraps_on_founding_policy(&state));
@@ -821,7 +831,7 @@ mod tests {
             InstallOutcome::Installed
         ));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0)),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(!wraps_on_founding_policy(&state));

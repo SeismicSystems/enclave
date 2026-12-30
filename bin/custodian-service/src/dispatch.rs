@@ -30,10 +30,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetTxIoPublicKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::TxIoPublicKey(TxIoPublicKeyBytes {
-                    pk: custodian.get_tx_io_pk(epoch),
-                })
+            .with_custodian(|custodian| match custodian.get_tx_io_pk(epoch) {
+                Ok(pk) => Response::TxIoPublicKey(TxIoPublicKeyBytes { pk }),
+                Err(error) => {
+                    error!(?error, "transaction key derivation failed");
+                    Response::Error {
+                        message: "transaction key derivation failed".into(),
+                    }
+                }
             })
             .unwrap_or(Response::RootKeyAbsent),
         Request::GetRngIkm { epoch } => state
@@ -62,6 +66,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
                 })
             }
             CreateAttemptOutcome::RootKeyAlreadyPresent => Response::RootKeyAlreadyPresent,
+            CreateAttemptOutcome::KeyGenerationFailed(error) => {
+                error!(?error, "bootstrap key generation failed");
+                Response::Error {
+                    message: "bootstrap key generation failed".into(),
+                }
+            }
             CreateAttemptOutcome::ManifestUnreadable(error) => {
                 warn!(
                     ?error,
@@ -195,7 +205,7 @@ mod tests {
     }
 
     fn awaiting(luks_keyfile: &Path) -> CustodianState {
-        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0);
+        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap();
         CustodianState::new_awaiting_root_key(founding_tx_io_pk, luks_keyfile.to_path_buf())
     }
 
@@ -217,7 +227,7 @@ mod tests {
         else {
             panic!("expected tx-io public key");
         };
-        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0));
+        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0).unwrap());
 
         let Response::RngIkm(rng) = dispatch(&state, Request::GetRngIkm { epoch: 0 }) else {
             panic!("expected rng ikm");
@@ -498,7 +508,7 @@ mod tests {
         async fn the_founding_policy_stays_retired_across_callers() {
             let dir = tempfile::tempdir().expect("tempdir");
             let socket = spawn_host(with_root_key(&dir.path().join("luks-keys")), &dir);
-            let encapsulation_key = seismic_custodian::generate_bootstrap_keypair().1;
+            let encapsulation_key = seismic_custodian::generate_bootstrap_keypair().unwrap().1;
 
             let mut before = CustodianClient::connect(&socket).await.expect("connect");
             before

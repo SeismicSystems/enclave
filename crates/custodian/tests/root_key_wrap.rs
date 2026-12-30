@@ -16,7 +16,7 @@ fn wrap_then_unwrap_roundtrips() {
         root_key_request_binding: [0x33; 32],
     };
 
-    let (secret_key, public_key) = generate_bootstrap_keypair();
+    let (secret_key, public_key) = generate_bootstrap_keypair().unwrap();
     let response = custodian
         .wrap_root_key_for_peer(&auth, &public_key)
         .unwrap();
@@ -42,7 +42,7 @@ fn unwrap_rejects_foreign_request_binding() {
         root_key_request_binding: [0x33; 32],
     };
 
-    let (secret_key, public_key) = generate_bootstrap_keypair();
+    let (secret_key, public_key) = generate_bootstrap_keypair().unwrap();
     let response = custodian
         .wrap_root_key_for_peer(&auth, &public_key)
         .unwrap();
@@ -75,8 +75,8 @@ fn only_the_matching_attempt_can_open_an_intact_response() {
     let auth = VerifiedPeerAuthorization {
         root_key_request_binding: [0x33; 32],
     };
-    let (secret_key, public_key) = generate_bootstrap_keypair();
-    let (other_key, _) = generate_bootstrap_keypair();
+    let (secret_key, public_key) = generate_bootstrap_keypair().unwrap();
+    let (other_key, _) = generate_bootstrap_keypair().unwrap();
     let mut response = Custodian::new([0x42; 32])
         .wrap_root_key_for_peer(&auth, &public_key)
         .unwrap();

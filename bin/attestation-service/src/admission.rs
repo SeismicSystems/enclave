@@ -902,7 +902,7 @@ mod tests {
             KeyOrigin::Minted => minted("luks-keys"),
             KeyOrigin::Installed => {
                 let minter = minted("minter-luks-keys");
-                let founding_tx_io_pk = Custodian::new([7u8; 32]).get_tx_io_pk(0);
+                let founding_tx_io_pk = Custodian::new([7u8; 32]).get_tx_io_pk(0).unwrap();
                 let joiner = CustodianState::new_awaiting_root_key(
                     founding_tx_io_pk,
                     dir.path().join("luks-keys"),
@@ -954,7 +954,7 @@ mod tests {
         let mut client = CustodianClient::connect(&custodian.socket)
             .await
             .expect("connect to custodian");
-        let encapsulation_key = generate_bootstrap_keypair().1;
+        let encapsulation_key = generate_bootstrap_keypair().unwrap().1;
         let request_binding = root_key_request_binding(
             &NetworkId::from_bytes([0x11; 32]),
             &[0x22; 32],

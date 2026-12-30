@@ -17,12 +17,12 @@ use seismic_crypto::{
 use zeroize::Zeroizing;
 
 /// Generate a fresh key pair for one requester attempt. Only the public half leaves the custodian.
-pub fn generate_bootstrap_keypair() -> (<RootKeyKem as Kem>::DecapsulationKey, Vec<u8>) {
+pub fn generate_bootstrap_keypair() -> Result<(<RootKeyKem as Kem>::DecapsulationKey, Vec<u8>)> {
     let mut seed = Zeroizing::new([0u8; 64]);
     OsRng
         .try_fill_bytes(seed.as_mut())
-        .expect("OS RNG must produce bootstrap key material");
-    RootKeyKem::keypair_from_seed(&seed)
+        .context("generating bootstrap key material")?;
+    Ok(RootKeyKem::keypair_from_seed(&seed)?)
 }
 
 /// Attestation-verified permission to release `root_key` to one peer.
@@ -61,7 +61,10 @@ impl Custodian {
         encapsulation_key: &[u8],
     ) -> Result<WrappedRootKey> {
         let (kem_ciphertext, shared) = RootKeyKem::encapsulate(encapsulation_key)?;
-        let nonce = Nonce::new_rand();
+        let mut nonce = Nonce([0; AESGCM_NONCE_SIZE]);
+        OsRng
+            .try_fill_bytes(&mut nonce.0)
+            .context("generating root-key nonce")?;
         let ciphertext = shared
             .encrypt_aead(
                 AesKeyDomain::RootKeyWrap,
@@ -92,7 +95,7 @@ pub fn unwrap_root_key(
     );
     let (nonce, ciphertext) = wrapped
         .split_first_chunk::<AESGCM_NONCE_SIZE>()
-        .expect("checked length");
+        .context("missing root-key nonce")?;
     let shared = RootKeyKem::decapsulate(secret_key, kem_ciphertext)?;
     let plaintext = Zeroizing::new(
         shared
