@@ -142,8 +142,9 @@ impl Custodian {
 
     /// Retrieves the encapsulation (public) key corresponding to the TxIo
     /// secret key.
-    pub fn get_tx_io_pk(&self, epoch: u64) -> Vec<u8> {
-        TxKem::keypair_from_seed(self.get_tx_io_sk(epoch).as_bytes()).1
+    pub fn get_tx_io_pk(&self, epoch: u64) -> Result<Vec<u8>, seismic_crypto::CryptoError> {
+        let (_, public_key) = TxKem::keypair_from_seed(self.get_tx_io_sk(epoch).as_bytes())?;
+        Ok(public_key)
     }
 
     /// Derives the 64 bytes of HKDF input key material that seed the RNG

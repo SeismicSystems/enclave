@@ -810,7 +810,7 @@ async fn request_root_key(
     responder_url: &str,
     manifest: &[u8],
 ) -> Result<RootKeyResponse, jsonrpsee::core::client::Error> {
-    let (_, encapsulation_key) = seismic_custodian::generate_bootstrap_keypair();
+    let (_, encapsulation_key) = seismic_custodian::generate_bootstrap_keypair().unwrap();
     let request = build_root_key_request(
         &NetworkId::from_manifest_bytes(manifest),
         encapsulation_key,
