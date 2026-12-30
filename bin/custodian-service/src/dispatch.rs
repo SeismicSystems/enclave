@@ -208,7 +208,7 @@ mod tests {
     }
 
     fn awaiting(luks_keyfile: &Path) -> CustodianState {
-        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0);
+        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap();
         CustodianState::new_awaiting_root_key(founding_tx_io_pk, luks_keyfile.to_path_buf())
     }
 
@@ -230,7 +230,7 @@ mod tests {
         else {
             panic!("expected tx-io public key");
         };
-        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0));
+        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0).unwrap());
 
         let Response::RngIkm(rng) = dispatch(&state, Request::GetRngIkm { epoch: 0 }) else {
             panic!("expected rng ikm");

@@ -433,7 +433,7 @@ mod tests {
         include_bytes!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
 
     fn fixture_founding_tx_io_pk() -> Vec<u8> {
-        Custodian::new(ROOT_KEY).get_tx_io_pk(0)
+        Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap()
     }
 
     fn tmp_luks() -> (tempfile::TempDir, PathBuf) {
@@ -784,7 +784,7 @@ mod tests {
         ));
         assert_luks_keyfile(&dir.path().join("luks-keys"));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0)),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(wraps_on_founding_policy(&state));
@@ -836,7 +836,7 @@ mod tests {
             InstallOutcome::Installed
         ));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0)),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(!wraps_on_founding_policy(&state));
