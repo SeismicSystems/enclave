@@ -16,6 +16,23 @@ use seismic_custodian_ipc::{
 };
 use tracing::{error, info, warn};
 
+// Keep backend errors in the service. Never send key material or diagnostics over IPC.
+fn derive(
+    state: &CustodianState,
+    f: impl FnOnce(&Custodian) -> anyhow::Result<Response>,
+) -> Response {
+    match state.with_custodian(f) {
+        None => Response::RootKeyAbsent,
+        Some(Ok(response)) => response,
+        Some(Err(error)) => {
+            error!(?error, "purpose key derivation failed");
+            Response::Error {
+                message: "purpose key derivation failed".into(),
+            }
+        }
+    }
+}
+
 /// Map one ACL-authorized socket request onto the custodian state.
 ///
 /// One outcome is process-fatal: an installed root key whose LUKS keyfile
@@ -23,38 +40,26 @@ use tracing::{error, info, warn};
 pub fn dispatch(state: &CustodianState, request: Request) -> Response {
     match request {
         Request::Ping => Response::Pong,
-        Request::GetTxIoSecretKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::TxIoSecretKey(TxIoSecretKeyBytes {
-                    sk: *custodian.get_tx_io_sk(epoch).as_bytes(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetTxIoPublicKey { epoch } => state
-            .with_custodian(|custodian| match custodian.get_tx_io_pk(epoch) {
-                Ok(pk) => Response::TxIoPublicKey(TxIoPublicKeyBytes { pk }),
-                Err(error) => {
-                    error!(?error, "transaction key derivation failed");
-                    Response::Error {
-                        message: "transaction key derivation failed".into(),
-                    }
-                }
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetRngIkm { epoch } => state
-            .with_custodian(|custodian| {
-                Response::RngIkm(RngIkmBytes {
-                    ikm: *custodian.get_rng_ikm(epoch).as_bytes(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetSnapshotKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::SnapshotKey(SnapshotKeyBytes {
-                    key: custodian.get_snapshot_key(epoch).into(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
+        Request::GetTxIoSecretKey { epoch } => derive(state, |c| {
+            Ok(Response::TxIoSecretKey(TxIoSecretKeyBytes {
+                sk: *c.get_tx_io_sk(epoch)?.as_bytes(),
+            }))
+        }),
+        Request::GetTxIoPublicKey { epoch } => derive(state, |c| {
+            Ok(Response::TxIoPublicKey(TxIoPublicKeyBytes {
+                pk: c.get_tx_io_pk(epoch)?,
+            }))
+        }),
+        Request::GetRngIkm { epoch } => derive(state, |c| {
+            Ok(Response::RngIkm(RngIkmBytes {
+                ikm: *c.get_rng_ikm(epoch)?.as_bytes(),
+            }))
+        }),
+        Request::GetSnapshotKey { epoch } => derive(state, |c| {
+            Ok(Response::SnapshotKey(SnapshotKeyBytes {
+                key: c.get_snapshot_key(epoch)?.into(),
+            }))
+        }),
         Request::CreateRootKeyBootstrapAttempt => match state.create_bootstrap_attempt() {
             CreateAttemptOutcome::Created {
                 attempt_id,
