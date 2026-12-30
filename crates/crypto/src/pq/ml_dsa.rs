@@ -5,7 +5,7 @@ use aws_lc_rs::signature::{
 };
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::SignatureScheme;
+use super::{CryptoError, SignatureScheme};
 
 const PUBLIC_KEY_LEN: usize = 1952;
 const SIGNATURE_LEN: usize = 3309;
@@ -25,9 +25,8 @@ pub struct MlDsa65SigningKey {
 }
 
 impl MlDsa65SigningKey {
-    fn key_pair(&self) -> PqdsaKeyPair {
-        PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &self.seed)
-            .expect("a 32-byte seed is a valid ML-DSA seed")
+    fn key_pair(&self) -> Result<PqdsaKeyPair, CryptoError> {
+        PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &self.seed).map_err(CryptoError::SigningKey)
     }
 }
 
@@ -43,26 +42,26 @@ impl SignatureScheme for MlDsa65 {
 
     type SigningKey = MlDsa65SigningKey;
 
-    fn signing_key_from_seed(seed: &[u8; 32]) -> Self::SigningKey {
+    fn signing_key_from_seed(seed: &[u8; 32]) -> Result<Self::SigningKey, CryptoError> {
         let mut key = MlDsa65SigningKey {
             seed: *seed,
             public_key: Vec::new(),
         };
-        key.public_key = key.key_pair().public_key().as_ref().to_vec();
-        key
+        key.public_key = key.key_pair()?.public_key().as_ref().to_vec();
+        Ok(key)
     }
 
     fn public_key(signing_key: &Self::SigningKey) -> Vec<u8> {
         signing_key.public_key.clone()
     }
 
-    fn sign(signing_key: &Self::SigningKey, message: &[u8]) -> Vec<u8> {
+    fn sign(signing_key: &Self::SigningKey, message: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let mut signature = vec![0u8; SIGNATURE_LEN];
         signing_key
-            .key_pair()
+            .key_pair()?
             .sign(message, &mut signature)
-            .expect("ML-DSA signing into a buffer of the signature length cannot fail");
-        signature
+            .map_err(CryptoError::Signing)?;
+        Ok(signature)
     }
 
     fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {

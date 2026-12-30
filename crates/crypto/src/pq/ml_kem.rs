@@ -2,11 +2,10 @@
 //!
 //! Only deterministic key generation from the shared network seed needs the C API.
 
-use anyhow::anyhow;
 use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use super::{Kem, SharedSecret};
+use super::{CryptoError, Kem, SharedSecret};
 
 mod ffi;
 
@@ -34,16 +33,16 @@ impl Kem for MlKem768 {
 
     type DecapsulationKey = MlKem768DecapsulationKey;
 
-    fn keypair_from_seed(seed: &[u8; 64]) -> (Self::DecapsulationKey, Vec<u8>) {
-        ffi::keypair_from_seed(seed).expect("ML-KEM key generation from a 64-byte seed")
+    fn keypair_from_seed(
+        seed: &[u8; 64],
+    ) -> Result<(Self::DecapsulationKey, Vec<u8>), CryptoError> {
+        ffi::keypair_from_seed(seed)
     }
 
-    fn encapsulate(encapsulation_key: &[u8]) -> anyhow::Result<(Vec<u8>, SharedSecret)> {
+    fn encapsulate(encapsulation_key: &[u8]) -> Result<(Vec<u8>, SharedSecret), CryptoError> {
         let key = EncapsulationKey::new(&ML_KEM_768, encapsulation_key)
-            .map_err(|_| anyhow!("invalid encapsulation key"))?;
-        let (ciphertext, secret) = key
-            .encapsulate()
-            .map_err(|_| anyhow!("ML-KEM encapsulation failed"))?;
+            .map_err(CryptoError::EncapsulationKey)?;
+        let (ciphertext, secret) = key.encapsulate().map_err(CryptoError::Encapsulation)?;
         Ok((
             ciphertext.as_ref().to_vec(),
             shared_secret(secret.as_ref())?,
@@ -53,23 +52,31 @@ impl Kem for MlKem768 {
     fn decapsulate(
         decapsulation_key: &Self::DecapsulationKey,
         ciphertext: &[u8],
-    ) -> anyhow::Result<SharedSecret> {
+    ) -> Result<SharedSecret, CryptoError> {
         if ciphertext.len() != CIPHERTEXT_LEN {
-            return Err(anyhow!("ciphertext must be {CIPHERTEXT_LEN} bytes"));
+            return Err(CryptoError::InvalidLength {
+                field: "ML-KEM ciphertext",
+                expected: CIPHERTEXT_LEN,
+                actual: ciphertext.len(),
+            });
         }
         let key = DecapsulationKey::new(&ML_KEM_768, decapsulation_key.0.as_slice())
-            .map_err(|_| anyhow!("invalid decapsulation key"))?;
+            .map_err(CryptoError::DecapsulationKey)?;
         let secret = key
             .decapsulate(Ciphertext::from(ciphertext))
-            .map_err(|_| anyhow!("ML-KEM decapsulation failed"))?;
+            .map_err(CryptoError::Decapsulation)?;
         shared_secret(secret.as_ref())
     }
 }
 
-fn shared_secret(bytes: &[u8]) -> anyhow::Result<SharedSecret> {
+fn shared_secret(bytes: &[u8]) -> Result<SharedSecret, CryptoError> {
     <[u8; 32]>::try_from(bytes)
         .map(SharedSecret::from_bytes)
-        .map_err(|_| anyhow!("shared secret must be 32 bytes"))
+        .map_err(|_| CryptoError::InvalidLength {
+            field: "ML-KEM shared secret",
+            expected: 32,
+            actual: bytes.len(),
+        })
 }
 
 #[cfg(test)]
@@ -78,7 +85,7 @@ mod tests {
 
     #[test]
     fn moving_a_decapsulation_key_preserves_its_zeroizing_allocation() {
-        let (key, _) = MlKem768::keypair_from_seed(&[7; 64]);
+        let (key, _) = MlKem768::keypair_from_seed(&[7; 64]).unwrap();
         let allocation = key.0.as_ptr();
         let mut owner = Box::new(key);
         assert_eq!(allocation, owner.0.as_ptr());

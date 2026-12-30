@@ -81,7 +81,9 @@ fn main() -> Result<()> {
     candidate_tx_io_pk::remove_stale(candidate_tx_io_pk_path)
         .with_context(|| format!("removing the stale {}", candidate_tx_io_pk_path.display()))?;
     let candidate = Custodian::mint()?;
-    let tx_io_pk = candidate.get_tx_io_pk(0);
+    let tx_io_pk = candidate
+        .get_tx_io_pk(0)
+        .context("deriving the candidate transaction key")?;
     info!(
         tx_io_pk = %hex::encode(&tx_io_pk),
         "minted a candidate root key; awaiting the manifest's pin"
