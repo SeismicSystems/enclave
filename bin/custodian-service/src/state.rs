@@ -29,7 +29,7 @@
 //! state is held here, next to the key, so the only way to reset it is to lose
 //! the key.
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use rand::{TryRngCore as _, rngs::OsRng};
 use seismic_crypto::pq::{Kem, RootKeyKem, TxKem};
 use seismic_custodian::{Custodian, generate_bootstrap_keypair, unwrap_root_key};
