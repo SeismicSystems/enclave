@@ -26,7 +26,7 @@ pub enum CryptoError {
         expected: usize,
         actual: usize,
     },
-    #[error("AES key derivation failed")]
+    #[error("HKDF key derivation failed")]
     KeyDerivation(#[from] hkdf::InvalidLength),
     #[error("AES-GCM encryption failed")]
     Encryption(#[source] aes_gcm::Error),

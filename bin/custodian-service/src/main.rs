@@ -97,8 +97,7 @@ fn main() -> Result<()> {
         .with_context(|| format!("binding custodian socket {}", args.socket.display()))?;
     serve(listener, acl, move |request| {
         dispatch::dispatch(&state, request)
-    });
-    unreachable!("the custodian accept loop never returns");
+    })
 }
 
 /// Defense in depth: nothing dumps the custodian's memory today, but this
