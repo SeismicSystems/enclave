@@ -25,7 +25,7 @@ use serde_json::json;
 /// Render once, then let the bytes travel verbatim: `network_id` is a hash of
 /// the file, so any re-rendering downstream would risk naming a different
 /// network.
-pub fn render(manifest: &NetworkManifestV1) -> Vec<u8> {
+pub fn render(manifest: &NetworkManifestV1) -> serde_json::Result<Vec<u8>> {
     // Destructured field by field: any future addition or change to
     // NetworkManifestV1 fails to compile here, so whoever makes it updates
     // the rendering below.
@@ -72,10 +72,9 @@ pub fn render(manifest: &NetworkManifestV1) -> Vec<u8> {
         },
     });
     sort_keys(&mut value);
-    let mut bytes = serde_json::to_vec_pretty(&value)
-        .expect("a manifest built from parsed values always serializes");
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    bytes
+    Ok(bytes)
 }
 
 /// Put every object's keys in sorted order.

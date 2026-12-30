@@ -192,12 +192,17 @@ impl QuoteReport {
 
     /// This report as a JSON object.
     pub fn to_json(&self) -> serde_json::Value {
-        let mut object = serde_json::json!({
-            "verified": true,
-            "attestation_type": self.attestation_type().as_str(),
-            "binding": hex::encode(self.binding),
-        });
-        let fields = object.as_object_mut().expect("a report is a JSON object");
+        self.json_fields().into()
+    }
+
+    fn json_fields(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut fields = serde_json::Map::new();
+        fields.insert("verified".into(), true.into());
+        fields.insert(
+            "attestation_type".into(),
+            self.attestation_type().as_str().into(),
+        );
+        fields.insert("binding".into(), hex::encode(self.binding).into());
         match &self.registers {
             QuoteRegisters::AzureTdx(pcrs) => {
                 let pcrs: serde_json::Map<String, serde_json::Value> = pcrs
@@ -210,7 +215,7 @@ impl QuoteReport {
                 fields.insert("registers".to_string(), (**registers).to_json());
             }
         }
-        object
+        fields
     }
 }
 
@@ -275,14 +280,13 @@ impl VerifiedDeploy {
     /// purpose-specific facts of what was checked alongside what the quote
     /// proved.
     pub fn to_json(&self) -> serde_json::Value {
-        let mut object = self.report.to_json();
-        let map = object.as_object_mut().expect("a report is a JSON object");
+        let mut map = self.report.json_fields();
         map.insert("network_id".to_string(), self.network_id.to_string().into());
         map.insert(
             "deployment_nonce".to_string(),
             hex::encode(self.deployment_nonce).into(),
         );
-        object
+        map.into()
     }
 }
 
