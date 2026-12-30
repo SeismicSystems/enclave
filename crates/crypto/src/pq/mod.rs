@@ -13,7 +13,7 @@ use aes_gcm::{Aes256Gcm, Key};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::{AesKeyDomain, Nonce, aes_decrypt_aead, aes_encrypt_aead, hkdf_aes_key};
+use crate::{AesKeyDomain, CryptoError, Nonce, aes_decrypt_aead, aes_encrypt_aead, hkdf_aes_key};
 
 /// HKDF purpose for deriving a KEM seed from a network root and epoch.
 pub const TX_IO_KEM_PURPOSE: &str = "tx-io-kem-v1";
@@ -44,14 +44,14 @@ pub trait SignatureScheme {
     type SigningKey: Clone;
 
     /// Derives a signing key from a 32-byte seed. Same seed, same key.
-    fn signing_key_from_seed(seed: &[u8; 32]) -> Self::SigningKey;
+    fn signing_key_from_seed(seed: &[u8; 32]) -> Result<Self::SigningKey, CryptoError>;
 
     /// The encoded public key, [`PUBLIC_KEY_LEN`](Self::PUBLIC_KEY_LEN) bytes.
     fn public_key(signing_key: &Self::SigningKey) -> Vec<u8>;
 
     /// Signs `message`, returning [`SIGNATURE_LEN`](Self::SIGNATURE_LEN) bytes. May be
     /// randomized: two signatures of the same message need not be equal.
-    fn sign(signing_key: &Self::SigningKey, message: &[u8]) -> Vec<u8>;
+    fn sign(signing_key: &Self::SigningKey, message: &[u8]) -> Result<Vec<u8>, CryptoError>;
 
     /// Whether `signature` is a valid signature of `message` under `public_key`.
     fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool;
@@ -69,7 +69,8 @@ pub trait Kem {
 
     /// Derives a key pair from a 64-byte seed. Same seed, same pair. Returns
     /// the decapsulation key and the encoded encapsulation key.
-    fn keypair_from_seed(seed: &[u8; 64]) -> (Self::DecapsulationKey, Vec<u8>);
+    fn keypair_from_seed(seed: &[u8; 64])
+    -> Result<(Self::DecapsulationKey, Vec<u8>), CryptoError>;
 
     /// Recovers the shared secret from `ciphertext`.
     ///
@@ -79,10 +80,10 @@ pub trait Kem {
     fn decapsulate(
         decapsulation_key: &Self::DecapsulationKey,
         ciphertext: &[u8],
-    ) -> anyhow::Result<SharedSecret>;
+    ) -> Result<SharedSecret, CryptoError>;
 
     /// Encapsulates to `encapsulation_key` with fresh randomness.
-    fn encapsulate(encapsulation_key: &[u8]) -> anyhow::Result<(Vec<u8>, SharedSecret)>;
+    fn encapsulate(encapsulation_key: &[u8]) -> Result<(Vec<u8>, SharedSecret), CryptoError>;
 }
 
 /// The 32-byte secret both sides of a [`Kem`] exchange end up with.
@@ -101,8 +102,8 @@ impl SharedSecret {
     }
 
     /// Derives the domain-separated AES-256 key for `domain`.
-    pub fn aes_key(&self, domain: AesKeyDomain) -> anyhow::Result<Key<Aes256Gcm>> {
-        hkdf_aes_key(&self.0, domain).map_err(|e| anyhow::anyhow!("Error deriving AES key: {e:?}"))
+    pub fn aes_key(&self, domain: AesKeyDomain) -> Result<Key<Aes256Gcm>, CryptoError> {
+        Ok(hkdf_aes_key(&self.0, domain)?)
     }
 
     /// Encrypts `data` under the key this secret derives for `domain`.
@@ -112,7 +113,7 @@ impl SharedSecret {
         data: &[u8],
         nonce: impl Into<Nonce>,
         aad: &[u8],
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> Result<Vec<u8>, CryptoError> {
         aes_encrypt_aead(&self.aes_key(domain)?, data, nonce, aad)
     }
 
@@ -123,7 +124,7 @@ impl SharedSecret {
         data: &[u8],
         nonce: impl Into<Nonce>,
         aad: &[u8],
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> Result<Vec<u8>, CryptoError> {
         aes_decrypt_aead(&self.aes_key(domain)?, data, nonce, aad)
     }
 }
@@ -156,16 +157,17 @@ pub struct TxIoKeypair {
 
 impl TxIoKeypair {
     /// Derives the pair from its 64-byte seed. Same seed, same pair.
-    pub fn from_seed(seed: &[u8; 64]) -> Self {
-        let (secret_key, public_key) = TxKem::keypair_from_seed(seed);
-        Self {
+    pub fn from_seed(seed: &[u8; 64]) -> Result<Self, CryptoError> {
+        let (secret_key, public_key) = TxKem::keypair_from_seed(seed)?;
+        Ok(Self {
             secret_key,
             public_key,
-        }
+        })
     }
 
     /// The pair for networks running the well-known keys.
-    pub fn well_known() -> Self {
+    #[cfg(any(test, feature = "dev-keys"))]
+    pub fn well_known() -> Result<Self, CryptoError> {
         Self::from_seed(&WELL_KNOWN_TX_IO_SEED)
     }
 
@@ -198,6 +200,7 @@ impl std::fmt::Debug for TxIoKeypair {
 /// Seed of the well-known tx-io key pair. Published in this repository, so the
 /// pair gives no confidentiality; its only property is that every node and
 /// client agrees on it.
+#[cfg(any(test, feature = "dev-keys"))]
 pub const WELL_KNOWN_TX_IO_SEED: [u8; 64] = hex_literal::hex!(
     "311d54d3bf8359c70827122a44a7b4458733adce3c51c6b59d9acfce85e07505"
     "7a1f0c6e9b2d4853a6c1e07f94b3d2685c0e17a93f6b84d2e5c07a19b3f4d682"
