@@ -57,7 +57,7 @@ pub fn build_root_key_request(
     let mut nonce_b = [0u8; 32];
     OsRng
         .try_fill_bytes(&mut nonce_b)
-        .expect("OS RNG must produce a handshake nonce");
+        .context("generating the root-key handshake nonce")?;
 
     let encapsulation_key: [u8; _] = encapsulation_key
         .try_into()
