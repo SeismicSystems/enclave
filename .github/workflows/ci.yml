@@ -30,9 +30,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install TPM build dependencies
         run: sudo apt-get update && sudo apt-get install -y libtss2-dev
+      - name: Reject panics in crypto library code, including opt-in development helpers
+        run: cargo clippy --locked -p seismic-crypto --lib --all-features --no-deps
+      - name: Keep public development keys out of the deployed workspace
+        run: |
+          features=$(cargo tree --locked --workspace -e normal,build --prefix none --format '{p} {f}')
+          if grep -Eq '^seismic-crypto .*\bdev-keys\b' <<< "$features"; then
+            echo "::error::Production dependencies enable seismic-crypto/dev-keys"
+            exit 1
+          fi
       - name: Build workspace and deny warnings
         run: RUSTFLAGS="-D warnings" cargo build --workspace
 
