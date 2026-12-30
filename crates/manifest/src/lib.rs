@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn render_reproduces_fixture_bytes() {
         let manifest = NetworkManifestV1::from_json_bytes(FIXTURE).unwrap();
-        let rendered = render(&manifest);
+        let rendered = render(&manifest).unwrap();
         assert_eq!(std::str::from_utf8(&rendered), std::str::from_utf8(FIXTURE));
         assert_eq!(
             NetworkId::from_manifest_bytes(&rendered).to_string(),
@@ -148,7 +148,7 @@ mod tests {
         };
         for input in [compact, reversed] {
             let manifest = NetworkManifestV1::from_json_bytes(input.as_bytes()).unwrap();
-            assert_eq!(render(&manifest), FIXTURE);
+            assert_eq!(render(&manifest).unwrap(), FIXTURE);
         }
     }
 
@@ -169,7 +169,7 @@ mod tests {
         // back to the same values.
         let mut manifest = NetworkManifestV1::from_json_bytes(FIXTURE).unwrap();
         manifest.name = "réseau \"un\"\ttab".to_string();
-        let rendered = render(&manifest);
+        let rendered = render(&manifest).unwrap();
         assert!(
             std::str::from_utf8(&rendered)
                 .unwrap()
