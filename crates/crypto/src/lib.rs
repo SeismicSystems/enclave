@@ -376,7 +376,7 @@ mod tests {
     #[allow(deprecated)]
     fn well_known_tx_io_pk_is_frozen() {
         assert_eq!(
-            well_known_tx_io_keypair().public_key(),
+            well_known_tx_io_keypair().unwrap().public_key(),
             PublicKey::from_str(
                 "028e76821eb4d77fd30223ca971c49738eb5b5b71eabe93f96b348fdce788ae5a0"
             )
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     #[allow(deprecated)]
     fn request_and_response_keys_are_distinct() {
-        let keypair = well_known_tx_io_keypair();
+        let keypair = well_known_tx_io_keypair().unwrap();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
 
         let request_key = derive_aes_key(&shared_secret, AesKeyDomain::TxRequest).unwrap();
@@ -534,7 +534,7 @@ mod tests {
     #[test]
     #[allow(deprecated)]
     fn ciphertext_cannot_be_opened_in_the_other_direction() {
-        let keypair = well_known_tx_io_keypair();
+        let keypair = well_known_tx_io_keypair().unwrap();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
         let request_key = derive_aes_key(&shared_secret, AesKeyDomain::TxRequest).unwrap();
         let response_key = derive_aes_key(&shared_secret, AesKeyDomain::TxResponse).unwrap();
