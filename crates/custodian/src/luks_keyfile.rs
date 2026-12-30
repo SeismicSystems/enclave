@@ -17,14 +17,12 @@ impl Custodian {
     /// file. Where the file goes, and who reads and shreds it, is the
     /// caller's deployment contract.
     pub fn write_luks_keyfile(&self, path: &Path) -> Result<()> {
-        let storage_key: [u8; 32] = self.expand_purpose(KeyPurpose::Storage, KEYS_EPOCH_0);
-        let header_mac_key: [u8; 32] = self.expand_purpose(KeyPurpose::LuksHeaderMac, KEYS_EPOCH_0);
-
         // The assembled image is the longest-lived copy this process keeps,
         // and it leaves as a file; scrub it when the write is done.
         let mut buf = Zeroizing::new([0u8; 64]);
-        buf[..32].copy_from_slice(&storage_key);
-        buf[32..].copy_from_slice(&header_mac_key);
+        let (storage, mac) = buf.split_at_mut(32);
+        self.expand_purpose_into(KeyPurpose::Storage, KEYS_EPOCH_0, storage)?;
+        self.expand_purpose_into(KeyPurpose::LuksHeaderMac, KEYS_EPOCH_0, mac)?;
 
         let tmp = path.with_extension("tmp");
         // delete in case a previous run left a tmp file (crashed before deleting it)

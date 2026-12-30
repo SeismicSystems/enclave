@@ -117,7 +117,7 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
 /// Accept loop: one thread per connection, `handler` invoked only for
 /// requests the ACL allows for the peer's kernel-reported UID. Blocks
 /// forever; per-connection errors are logged and drop only that connection.
-pub fn serve<H>(listener: UnixListener, acl: MethodAcl, handler: H)
+pub fn serve<H>(listener: UnixListener, acl: MethodAcl, handler: H) -> !
 where
     H: Fn(Request) -> Response + Send + Sync + 'static,
 {
