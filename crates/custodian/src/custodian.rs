@@ -1,7 +1,10 @@
 use anyhow::Result;
 use hkdf::Hkdf;
 use rand::{TryRngCore as _, rngs::OsRng};
-use seismic_crypto::pq::{Kem, TxKem};
+use seismic_crypto::{
+    CryptoError,
+    pq::{Kem, TxKem},
+};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use zeroize::ZeroizeOnDrop;
@@ -114,56 +117,74 @@ impl Custodian {
         &self,
         purpose: KeyPurpose,
         epoch: u64,
-    ) -> [u8; N] {
+    ) -> Result<[u8; N], CryptoError> {
         let mut derived = [0u8; N];
-        self.expand_purpose_into(purpose, epoch, &mut derived);
-        derived
+        self.expand_purpose_into(purpose, epoch, &mut derived)?;
+        Ok(derived)
     }
 
     /// [`expand_purpose`](Self::expand_purpose) into a buffer the caller
     /// owns, for a key whose holder wipes itself on drop: the bytes go
     /// straight into the holder rather than first into a plain array that
     /// nothing wipes.
-    fn expand_purpose_into(&self, purpose: KeyPurpose, epoch: u64, derived: &mut [u8]) {
+    pub(crate) fn expand_purpose_into(
+        &self,
+        purpose: KeyPurpose,
+        epoch: u64,
+        derived: &mut [u8],
+    ) -> Result<(), CryptoError> {
         let hk = Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &self.root_key);
         let mut info = purpose.domain_separator();
         info.extend_from_slice(&epoch.to_be_bytes());
-        hk.expand(&info, derived)
-            .expect("the length is far below HKDF-SHA256's 255 * 32 byte output limit");
+        hk.expand(&info, derived)?;
+        Ok(())
     }
 
     /// The seed of this epoch's tx-io KEM key pair: the secret key in its
     /// compact form. Holders expand it with `TxKem::keypair_from_seed`.
-    pub fn get_tx_io_sk(&self, epoch: u64) -> TxIoSeed {
+    pub fn get_tx_io_sk(&self, epoch: u64) -> Result<TxIoSeed, CryptoError> {
         let mut seed = TxIoSeed([0u8; TxIoSeed::LEN]);
-        self.expand_purpose_into(KeyPurpose::TxIo, epoch, &mut seed.0);
-        seed
+        self.expand_purpose_into(KeyPurpose::TxIo, epoch, &mut seed.0)?;
+        Ok(seed)
     }
 
     /// Retrieves the encapsulation (public) key corresponding to the TxIo
     /// secret key.
-    pub fn get_tx_io_pk(&self, epoch: u64) -> Result<Vec<u8>, seismic_crypto::CryptoError> {
-        let (_, public_key) = TxKem::keypair_from_seed(self.get_tx_io_sk(epoch).as_bytes())?;
+    pub fn get_tx_io_pk(&self, epoch: u64) -> Result<Vec<u8>, CryptoError> {
+        let (_, public_key) = TxKem::keypair_from_seed(self.get_tx_io_sk(epoch)?.as_bytes())?;
         Ok(public_key)
     }
 
     /// Derives the 64 bytes of HKDF input key material that seed the RNG
     /// precompile (0x64). The precompile re-derives from them on every call,
     /// so these bytes are consensus for the network's lifetime.
-    pub fn get_rng_ikm(&self, epoch: u64) -> seismic_crypto::RngIkm {
-        seismic_crypto::RngIkm::from_bytes(self.expand_purpose(KeyPurpose::RngPrecompile, epoch))
+    pub fn get_rng_ikm(&self, epoch: u64) -> Result<seismic_crypto::RngIkm, CryptoError> {
+        Ok(seismic_crypto::RngIkm::from_bytes(
+            self.expand_purpose(KeyPurpose::RngPrecompile, epoch)?,
+        ))
     }
 
     /// Retrieves the AES-256-GCM encryption key used for snapshot operations.
-    pub fn get_snapshot_key(&self, epoch: u64) -> aes_gcm::Key<aes_gcm::Aes256Gcm> {
-        let key: [u8; 32] = self.expand_purpose(KeyPurpose::Snapshot, epoch);
-        key.into()
+    pub fn get_snapshot_key(
+        &self,
+        epoch: u64,
+    ) -> Result<aes_gcm::Key<aes_gcm::Aes256Gcm>, CryptoError> {
+        let key: [u8; 32] = self.expand_purpose(KeyPurpose::Snapshot, epoch)?;
+        Ok(key.into())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excessive_expansion_returns_the_backend_error() {
+        let custodian = Custodian::new([23; 32]);
+        let mut bytes = [0; 255 * 32 + 1];
+        let result = custodian.expand_purpose_into(KeyPurpose::TxIo, 0, &mut bytes);
+        assert!(matches!(result, Err(CryptoError::KeyDerivation(_))));
+    }
 
     #[test]
     fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
@@ -175,19 +196,19 @@ mod tests {
         Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
             .expand(&info, &mut old)
             .unwrap();
-        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        let seed = Custodian::new(root).get_tx_io_sk(epoch).unwrap();
         assert_ne!(old.as_slice(), &seed.as_bytes()[..32]);
     }
 
     #[test]
     fn tx_io_seed_debug_is_redacted_and_eq_compares_every_byte() {
         let custodian = Custodian::new([23; 32]);
-        let seed = custodian.get_tx_io_sk(0);
+        let seed = custodian.get_tx_io_sk(0).unwrap();
         assert_eq!(format!("{seed:?}"), "TxIoSeed(<redacted>)");
 
-        assert_eq!(seed, custodian.get_tx_io_sk(0));
-        assert_ne!(seed, custodian.get_tx_io_sk(1));
-        let mut last_byte_flipped = custodian.get_tx_io_sk(0);
+        assert_eq!(seed, custodian.get_tx_io_sk(0).unwrap());
+        assert_ne!(seed, custodian.get_tx_io_sk(1).unwrap());
+        let mut last_byte_flipped = custodian.get_tx_io_sk(0).unwrap();
         last_byte_flipped.0[TxIoSeed::LEN - 1] ^= 1;
         assert_ne!(seed, last_byte_flipped);
     }

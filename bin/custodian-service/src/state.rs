@@ -263,14 +263,18 @@ impl CustodianState {
             if pinned && let Err(e) = write_luks_keyfile(candidate, &self.luks_keyfile) {
                 return CreateAttemptOutcome::LuksKeyfileWriteFailed(e);
             }
-            let RootKeyState::Candidate { candidate, .. } = std::mem::replace(
+            let previous = std::mem::replace(
                 &mut *state,
                 RootKeyState::Absent {
                     founding_tx_io_pk,
                     attempt: None,
                 },
-            ) else {
-                unreachable!("matched as a candidate above");
+            );
+            let RootKeyState::Candidate { candidate, .. } = previous else {
+                *state = previous;
+                return CreateAttemptOutcome::KeyGenerationFailed(anyhow!(
+                    "candidate state changed"
+                ));
             };
             if pinned {
                 info!("the manifest pins this custodian's candidate: keeping it as the root key");
@@ -287,7 +291,9 @@ impl CustodianState {
         }
 
         match &mut *state {
-            RootKeyState::Candidate { .. } => unreachable!("resolved above"),
+            RootKeyState::Candidate { .. } => {
+                return CreateAttemptOutcome::KeyGenerationFailed(anyhow!("unresolved candidate"));
+            }
             RootKeyState::Present { .. } => CreateAttemptOutcome::RootKeyAlreadyPresent,
             RootKeyState::Absent { attempt, .. } => {
                 let mut id = [0u8; 32];
@@ -550,9 +556,9 @@ mod tests {
         // Both custodians now derive identical purpose keys, and the install
         // wrote the LUKS handoff.
         let installed_sk = state
-            .with_custodian(|c| c.get_tx_io_sk(0))
+            .with_custodian(|c| c.get_tx_io_sk(0).unwrap())
             .expect("root key present");
-        assert_eq!(installed_sk, responder.get_tx_io_sk(0));
+        assert_eq!(installed_sk, responder.get_tx_io_sk(0).unwrap());
         assert_luks_keyfile(&luks);
     }
 
