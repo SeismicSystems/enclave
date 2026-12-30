@@ -28,3 +28,5 @@ zeroize = { workspace = true, features = ["derive"] }
 [dev-dependencies]
 hex.workspace = true
 schnorrkel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
