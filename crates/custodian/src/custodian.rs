@@ -179,6 +179,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn excessive_expansion_returns_the_backend_error() {
+        let custodian = Custodian::new([23; 32]);
+        let mut bytes = [0; 255 * 32 + 1];
+        let result = custodian.expand_purpose_into(KeyPurpose::TxIo, 0, &mut bytes);
+        assert!(matches!(result, Err(CryptoError::KeyDerivation(_))));
+    }
+
+    #[test]
     fn kem_seed_is_separate_from_the_previous_tx_io_secret() {
         let root = [23; 32];
         let epoch = 7u64;
@@ -188,19 +196,19 @@ mod tests {
         Hkdf::<Sha256>::new(Some(PURPOSE_DERIVE_SALT), &root)
             .expand(&info, &mut old)
             .unwrap();
-        let seed = Custodian::new(root).get_tx_io_sk(epoch);
+        let seed = Custodian::new(root).get_tx_io_sk(epoch).unwrap();
         assert_ne!(old.as_slice(), &seed.as_bytes()[..32]);
     }
 
     #[test]
     fn tx_io_seed_debug_is_redacted_and_eq_compares_every_byte() {
         let custodian = Custodian::new([23; 32]);
-        let seed = custodian.get_tx_io_sk(0);
+        let seed = custodian.get_tx_io_sk(0).unwrap();
         assert_eq!(format!("{seed:?}"), "TxIoSeed(<redacted>)");
 
-        assert_eq!(seed, custodian.get_tx_io_sk(0));
-        assert_ne!(seed, custodian.get_tx_io_sk(1));
-        let mut last_byte_flipped = custodian.get_tx_io_sk(0);
+        assert_eq!(seed, custodian.get_tx_io_sk(0).unwrap());
+        assert_ne!(seed, custodian.get_tx_io_sk(1).unwrap());
+        let mut last_byte_flipped = custodian.get_tx_io_sk(0).unwrap();
         last_byte_flipped.0[TxIoSeed::LEN - 1] ^= 1;
         assert_ne!(seed, last_byte_flipped);
     }

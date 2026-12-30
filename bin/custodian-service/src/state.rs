@@ -561,9 +561,9 @@ mod tests {
         // Both custodians now derive identical purpose keys, and the install
         // wrote the LUKS handoff.
         let installed_sk = state
-            .with_custodian(|c| c.get_tx_io_sk(0))
+            .with_custodian(|c| c.get_tx_io_sk(0).unwrap())
             .expect("root key present");
-        assert_eq!(installed_sk, responder.get_tx_io_sk(0));
+        assert_eq!(installed_sk, responder.get_tx_io_sk(0).unwrap());
         assert_luks_keyfile(&luks);
     }
 

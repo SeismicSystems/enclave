@@ -228,7 +228,7 @@ mod tests {
         else {
             panic!("expected tx-io secret key");
         };
-        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0).as_bytes());
+        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0).unwrap().as_bytes());
 
         let Response::TxIoPublicKey(tx_io_public) =
             dispatch(&state, Request::GetTxIoPublicKey { epoch: 0 })
@@ -240,14 +240,14 @@ mod tests {
         let Response::RngIkm(rng) = dispatch(&state, Request::GetRngIkm { epoch: 0 }) else {
             panic!("expected rng ikm");
         };
-        assert_eq!(&rng.ikm, custodian.get_rng_ikm(0).as_bytes());
+        assert_eq!(&rng.ikm, custodian.get_rng_ikm(0).unwrap().as_bytes());
 
         let Response::SnapshotKey(snapshot) =
             dispatch(&state, Request::GetSnapshotKey { epoch: 0 })
         else {
             panic!("expected snapshot key");
         };
-        let expected: [u8; 32] = custodian.get_snapshot_key(0).into();
+        let expected: [u8; 32] = custodian.get_snapshot_key(0).unwrap().into();
         assert_eq!(snapshot.key, expected);
     }
 
@@ -319,7 +319,7 @@ mod tests {
         };
         assert_eq!(
             joiner_keys.sk,
-            *Custodian::new(ROOT_KEY).get_tx_io_sk(0).as_bytes()
+            *Custodian::new(ROOT_KEY).get_tx_io_sk(0).unwrap().as_bytes()
         );
 
         // ...and wrote the LUKS keyfile on install: 64 bytes, mode 0400.
