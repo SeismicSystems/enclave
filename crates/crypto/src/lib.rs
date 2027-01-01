@@ -1,20 +1,36 @@
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use aes_gcm::{
     Aes256Gcm, Key,
     aead::{Aead, KeyInit, Payload},
 };
-use anyhow::anyhow;
 use hkdf::Hkdf;
 // Re-exported so consumers version-match the secp256k1 whose types this
 // crate's API exposes.
 pub use secp256k1;
-use secp256k1::{PublicKey, Secp256k1, SecretKey, ecdh::SharedSecret};
+use secp256k1::{PublicKey, SecretKey, ecdh::SharedSecret};
 use sha2::Sha256;
+#[cfg(any(test, feature = "dev-keys"))]
 use std::str::FromStr;
 
 use rand::RngCore;
 use sha2::digest::{consts::U12, generic_array::GenericArray};
 use subtle::ConstantTimeEq;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+mod error;
+pub use error::CryptoError;
+pub mod pq;
 
 pub const AESGCM_NONCE_SIZE: usize = 12; // Size of AES-GCM nonce in bytes
 
@@ -64,7 +80,7 @@ pub fn aes_encrypt(
     key: &Key<Aes256Gcm>,
     plaintext: &[u8],
     nonce: impl Into<Nonce>,
-) -> anyhow::Result<Vec<u8>> {
+) -> Result<Vec<u8>, CryptoError> {
     aes_encrypt_aead(key, plaintext, nonce, &[])
 }
 
@@ -90,7 +106,7 @@ pub fn aes_encrypt_aead(
     plaintext: &[u8],
     nonce: impl Into<Nonce>,
     aad: &[u8],
-) -> anyhow::Result<Vec<u8>> {
+) -> Result<Vec<u8>, CryptoError> {
     let nonce_array: Nonce = nonce.into();
     let cipher = Aes256Gcm::new(key);
     cipher
@@ -101,7 +117,7 @@ pub fn aes_encrypt_aead(
                 aad,
             },
         )
-        .map_err(|e| anyhow!("AES-AEAD encryption failed: {:?}", e))
+        .map_err(CryptoError::Encryption)
 }
 
 /// Decrypts ciphertext using AES-256 GCM with a 96-bit nonce.
@@ -123,7 +139,7 @@ pub fn aes_decrypt(
     key: &Key<Aes256Gcm>,
     ciphertext: &[u8],
     nonce: impl Into<Nonce>,
-) -> anyhow::Result<Vec<u8>> {
+) -> Result<Vec<u8>, CryptoError> {
     aes_decrypt_aead(key, ciphertext, nonce, &[])
 }
 
@@ -149,13 +165,19 @@ pub fn aes_decrypt_aead(
     ciphertext: &[u8],
     nonce: impl Into<Nonce>,
     aad: &[u8],
-) -> anyhow::Result<Vec<u8>> {
+) -> Result<Vec<u8>, CryptoError> {
     let nonce_array: Nonce = nonce.into();
     let cipher = Aes256Gcm::new(key);
 
     cipher
-        .decrypt(&nonce_array.into(), Payload { msg: ciphertext, aad })
-        .map_err(|_| anyhow!("AES-AEAD decryption failed. Authentication tag does not match the given ciphertext/nonce/aad"))
+        .decrypt(
+            &nonce_array.into(),
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
+        .map_err(CryptoError::Decryption)
 }
 
 /// Domain-separation labels for every AES key derived from an ECDH shared
@@ -211,10 +233,20 @@ pub fn derive_aes_key(
     shared_secret: &SharedSecret,
     domain: AesKeyDomain,
 ) -> Result<Key<Aes256Gcm>, hkdf::InvalidLength> {
-    let hk = Hkdf::<Sha256>::new(None, &shared_secret.secret_bytes());
-    let mut okm = [0u8; 32];
-    hk.expand(domain.hkdf_info(), &mut okm)?;
-    Ok(*Key::<Aes256Gcm>::from_slice(&okm))
+    hkdf_aes_key(&shared_secret.secret_bytes(), domain)
+}
+
+/// HKDF-SHA256 from any shared secret to a domain-separated AES-256 key.
+pub(crate) fn hkdf_aes_key(
+    shared_secret: &[u8],
+    domain: AesKeyDomain,
+) -> Result<Key<Aes256Gcm>, hkdf::InvalidLength> {
+    let hk = Hkdf::<Sha256>::new(None, shared_secret);
+    // The output keying material is the AES key itself: wipe this copy on
+    // every exit, including the `?` below.
+    let mut okm = Zeroizing::new([0u8; 32]);
+    hk.expand(domain.hkdf_info(), okm.as_mut_slice())?;
+    Ok(*Key::<Aes256Gcm>::from_slice(okm.as_slice()))
 }
 
 /// The well-known tx-io keypair for transaction encryption on networks
@@ -226,12 +258,16 @@ pub fn derive_aes_key(
 /// public repository and provide no confidentiality against anyone who reads
 /// the source; their only property is that every node and client agrees on
 /// them.
-pub fn well_known_tx_io_keypair() -> secp256k1::Keypair {
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
+#[cfg(any(test, feature = "dev-keys"))]
+pub fn well_known_tx_io_keypair() -> Result<secp256k1::Keypair, secp256k1::Error> {
     let sk = secp256k1::SecretKey::from_str(
         "311d54d3bf8359c70827122a44a7b4458733adce3c51c6b59d9acfce85e07505",
-    )
-    .unwrap();
-    secp256k1::Keypair::from_secret_key(&Secp256k1::new(), &sk)
+    )?;
+    Ok(secp256k1::Keypair::from_secret_key(
+        &secp256k1::Secp256k1::new(),
+        &sk,
+    ))
 }
 
 /// HKDF input key material for the RNG precompile.
@@ -298,6 +334,7 @@ pub fn well_known_rng_ikm() -> RngIkm {
 
 /// Encrypts the provided data using AEAD with a domain-separated AES key
 /// derived from the provided public key and the provided private key.
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
 pub fn ecdh_encrypt_aead(
     pk: &PublicKey,
     sk: &SecretKey,
@@ -305,16 +342,16 @@ pub fn ecdh_encrypt_aead(
     data: &[u8],
     nonce: impl Into<Nonce>,
     aad: &[u8],
-) -> Result<Vec<u8>, anyhow::Error> {
+) -> Result<Vec<u8>, CryptoError> {
     let shared_secret = SharedSecret::new(pk, sk);
-    let aes_key = derive_aes_key(&shared_secret, domain)
-        .map_err(|e| anyhow!("Error deriving AES key: {:?}", e))?;
+    let aes_key = derive_aes_key(&shared_secret, domain)?;
     let encrypted_data = aes_encrypt_aead(&aes_key, data, nonce, aad)?;
     Ok(encrypted_data)
 }
 
 /// Decrypts the provided data using AEAD with a domain-separated AES key
 /// derived from the provided public key and the provided private key.
+#[deprecated(note = "tx-io uses ML-KEM; see pq::TxKem")]
 pub fn ecdh_decrypt_aead(
     pk: &PublicKey,
     sk: &SecretKey,
@@ -322,10 +359,9 @@ pub fn ecdh_decrypt_aead(
     data: &[u8],
     nonce: impl Into<Nonce>,
     aad: &[u8],
-) -> Result<Vec<u8>, anyhow::Error> {
+) -> Result<Vec<u8>, CryptoError> {
     let shared_secret = SharedSecret::new(pk, sk);
-    let aes_key = derive_aes_key(&shared_secret, domain)
-        .map_err(|e| anyhow!("Error deriving AES key: {:?}", e))?;
+    let aes_key = derive_aes_key(&shared_secret, domain)?;
     let decrypted_data = aes_decrypt_aead(&aes_key, data, nonce, aad)?;
     Ok(decrypted_data)
 }
@@ -337,9 +373,10 @@ mod tests {
     /// The published public half must never drift: clients on running
     /// networks encrypt to it.
     #[test]
+    #[allow(deprecated)]
     fn well_known_tx_io_pk_is_frozen() {
         assert_eq!(
-            well_known_tx_io_keypair().public_key(),
+            well_known_tx_io_keypair().unwrap().public_key(),
             PublicKey::from_str(
                 "028e76821eb4d77fd30223ca971c49738eb5b5b71eabe93f96b348fdce788ae5a0"
             )
@@ -475,8 +512,9 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn request_and_response_keys_are_distinct() {
-        let keypair = well_known_tx_io_keypair();
+        let keypair = well_known_tx_io_keypair().unwrap();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
 
         let request_key = derive_aes_key(&shared_secret, AesKeyDomain::TxRequest).unwrap();
@@ -494,8 +532,9 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ciphertext_cannot_be_opened_in_the_other_direction() {
-        let keypair = well_known_tx_io_keypair();
+        let keypair = well_known_tx_io_keypair().unwrap();
         let shared_secret = SharedSecret::new(&keypair.public_key(), &keypair.secret_key());
         let request_key = derive_aes_key(&shared_secret, AesKeyDomain::TxRequest).unwrap();
         let response_key = derive_aes_key(&shared_secret, AesKeyDomain::TxResponse).unwrap();

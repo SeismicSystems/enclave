@@ -5708,7 +5708,8 @@ name = "seismic-crypto"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "anyhow",
+ "aws-lc-rs",
+ "aws-lc-sys",
  "hex",
  "hex-literal",
  "hkdf",
@@ -5717,6 +5718,7 @@ dependencies = [
  "secp256k1",
  "sha2 0.10.9",
  "subtle",
+ "thiserror 2.0.18",
  "zeroize",
 ]
 

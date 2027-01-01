@@ -7,16 +7,22 @@ homepage.workspace = true
 authors.workspace = true
 license.workspace = true
 readme.workspace = true
-description = "AES-GCM / ECDH / HKDF helpers shared across the Seismic stack"
+description = "AES-GCM / ECDH / HKDF / post-quantum helpers shared across the Seismic stack"
 
 [lints]
 workspace = true
 
+[features]
+# Public transaction decryption keys for local networks. Never enable on a private network.
+dev-keys = []
+
 [dependencies]
-aes-gcm.workspace = true
-anyhow.workspace = true
+aes-gcm = { workspace = true, features = ["std"] }
+aws-lc-rs.workspace = true
+aws-lc-sys.workspace = true
+thiserror.workspace = true
 hex-literal.workspace = true
-hkdf.workspace = true
+hkdf = { workspace = true, features = ["std"] }
 rand.workspace = true
 secp256k1.workspace = true
 sha2.workspace = true
