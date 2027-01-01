@@ -195,7 +195,7 @@ mod tests {
         let nonce = [0x33; 32];
 
         let tx_io_pk = TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]);
-        let encapsulation_key = [0x44; 1184];
+        let encapsulation_key = BootstrapPublicKey::from([0x44; BootstrapPublicKey::LEN]);
         let kem_ciphertext = [0x55; 1088];
         let request = root_key_request_binding(&network_id, &nonce, &encapsulation_key);
 
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn bindings_diverge_across_networks() {
         let nonce = [0x33; 32];
-        let encapsulation_key = [0x44; 1184];
+        let encapsulation_key = BootstrapPublicKey::from([0x44; BootstrapPublicKey::LEN]);
 
         let binding_net_a = root_key_request_binding(
             &NetworkId::from_bytes([0xAA; 32]),

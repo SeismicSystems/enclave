@@ -229,7 +229,7 @@ mod tests {
 
         let attempt = RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([3; 32]),
-            encapsulation_key: vec![4; 1184],
+            encapsulation_key: [4; crate::BootstrapPublicKey::LEN].into(),
         };
         let (mut client, server) =
             scripted_client(Response::RootKeyBootstrapAttemptCreated(attempt.clone()));

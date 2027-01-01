@@ -308,7 +308,7 @@ mod tests {
             Request::CreateRootKeyBootstrapAttempt,
             Request::WrapRootKey {
                 root_key_request_binding: [0xAB; 32],
-                encapsulation_key: vec![0xCD; 1184],
+                encapsulation_key: [0xCD; crate::BootstrapPublicKey::LEN].into(),
                 admitted_on: AdmittedOn::FoundingPolicy,
             },
             Request::RetireFoundingPolicy,
@@ -355,14 +355,17 @@ mod tests {
 
         let response = Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([6; 32]),
-            encapsulation_key: vec![7; 1184],
+            encapsulation_key: [7; crate::BootstrapPublicKey::LEN].into(),
         });
         let Response::RootKeyBootstrapAttemptCreated(attempt) = from_cbor(&to_cbor(&response))
         else {
             panic!("wrong variant");
         };
         assert_eq!(attempt.attempt_id, AttemptId([6; 32]));
-        assert_eq!(attempt.encapsulation_key, [7; 1184]);
+        assert_eq!(
+            attempt.encapsulation_key.as_ref(),
+            [7; crate::BootstrapPublicKey::LEN]
+        );
 
         for response in [
             Response::RootKeyInstalled,
@@ -392,7 +395,7 @@ mod tests {
     fn byte_fields_encode_as_cbor_byte_strings() {
         let encoded = to_cbor(&Request::WrapRootKey {
             root_key_request_binding: [0xAB; 32],
-            encapsulation_key: vec![0xCD; 1184],
+            encapsulation_key: [0xCD; crate::BootstrapPublicKey::LEN].into(),
             admitted_on: AdmittedOn::LivePolicy,
         });
         let marker = [0x58, 0x20, 0xAB, 0xAB];
@@ -405,7 +408,7 @@ mod tests {
         // string, not an array or a one-field map.
         let encoded = to_cbor(&RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([0x5A; 32]),
-            encapsulation_key: vec![0xCD; 1184],
+            encapsulation_key: [0xCD; crate::BootstrapPublicKey::LEN].into(),
         });
         let marker = [0x58, 0x20, 0x5A, 0x5A];
         assert!(

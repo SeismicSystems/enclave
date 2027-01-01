@@ -1,4 +1,4 @@
-use seismic_key_types::TxIoPublicKey;
+use seismic_key_types::{BootstrapPublicKey, TxIoPublicKey};
 use serde_bytes::Bytes;
 
 #[test]
@@ -17,11 +17,16 @@ fn keys_keep_the_json_array_and_cbor_byte_string_encodings() {
 
         let from_json = serde_json::from_slice::<TxIoPublicKey>(&json);
         let from_cbor = ciborium::from_reader::<TxIoPublicKey, _>(cbor.as_slice());
+        let bootstrap_json = serde_json::from_slice::<BootstrapPublicKey>(&json);
+        let bootstrap_cbor = ciborium::from_reader::<BootstrapPublicKey, _>(cbor.as_slice());
         if len != TxIoPublicKey::LEN {
+            assert!(bootstrap_json.is_err());
+            assert!(bootstrap_cbor.is_err());
             assert!(from_json.is_err());
             assert!(from_cbor.is_err());
             continue;
         }
+        assert_eq!(bootstrap_json.unwrap(), bootstrap_cbor.unwrap());
         let key = from_json.unwrap();
         assert_eq!(from_cbor.unwrap(), key);
         assert_eq!(key.as_ref(), bytes);
