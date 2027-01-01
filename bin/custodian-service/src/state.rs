@@ -110,7 +110,7 @@ struct PendingAttempt {
 pub enum CreateAttemptOutcome {
     Created {
         attempt_id: AttemptId,
-        encapsulation_key: Vec<u8>,
+        encapsulation_key: seismic_custodian_ipc::BootstrapPublicKey,
     },
     RootKeyAlreadyPresent,
     /// The candidate could not be resolved: the manifest is missing, does

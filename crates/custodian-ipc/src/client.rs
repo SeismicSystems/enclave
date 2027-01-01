@@ -109,7 +109,7 @@ impl CustodianClient {
     pub async fn wrap_root_key(
         &mut self,
         root_key_request_binding: [u8; 32],
-        encapsulation_key: Vec<u8>,
+        encapsulation_key: crate::BootstrapPublicKey,
         admitted_on: AdmittedOn,
     ) -> Result<WrappedRootKeyBytes, IpcError> {
         match self

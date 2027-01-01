@@ -12,7 +12,7 @@
 //! [`crate::generate_evidence`] or [`crate::verify_evidence_with_policy`].
 
 use crate::manifest::NetworkId;
-pub use seismic_key_types::TxIoPublicKey;
+pub use seismic_key_types::{BootstrapPublicKey, TxIoPublicKey};
 use sha2::{Digest, Sha256};
 
 /// Digest of [`root_key_request_binding`]: what the requester's quote covers,
@@ -52,7 +52,7 @@ impl RootKeyRequestBinding {
 pub fn root_key_request_binding(
     network_id: &NetworkId,
     nonce_b: &[u8; 32],
-    encapsulation_key: &[u8],
+    encapsulation_key: &BootstrapPublicKey,
 ) -> RootKeyRequestBinding {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-root-key-req-v2:");

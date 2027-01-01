@@ -59,8 +59,7 @@ pub enum Request {
         #[serde(with = "serde_bytes")]
         root_key_request_binding: [u8; 32],
         /// Requester's ephemeral ML-KEM public key.
-        #[serde(with = "serde_bytes")]
-        encapsulation_key: Vec<u8>,
+        encapsulation_key: crate::BootstrapPublicKey,
         /// Which policy admitted the peer. The custodian wraps for
         /// [`AdmittedOn::FoundingPolicy`] only while it honors the founding
         /// policy, and answers [`Response::FoundingPolicyRetired`] otherwise.
@@ -236,8 +235,7 @@ pub struct RootKeyBootstrapAttemptBytes {
     /// Selects the retained ephemeral secret on install.
     pub attempt_id: AttemptId,
     /// Requester's ephemeral ML-KEM public key.
-    #[serde(with = "serde_bytes")]
-    pub encapsulation_key: Vec<u8>,
+    pub encapsulation_key: crate::BootstrapPublicKey,
 }
 
 /// HKDF input key material for the RNG precompile, 64 opaque bytes. Callers

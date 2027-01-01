@@ -1,5 +1,10 @@
 //! Public key encodings shared by the manifest and IPC without linking a crypto backend.
 
+mod bootstrap;
+pub use bootstrap::BootstrapPublicKey;
+
+const ML_KEM_768_PUBLIC_KEY_LEN: usize = 1184;
+
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteArray;
 
@@ -11,7 +16,7 @@ pub struct TxIoPublicKey(Box<ByteArray<{ Self::LEN }>>);
 
 impl TxIoPublicKey {
     /// Wire width, checked against the active KEM in seismic-crypto.
-    pub const LEN: usize = 1184;
+    pub const LEN: usize = ML_KEM_768_PUBLIC_KEY_LEN;
 
     pub fn as_array(&self) -> &[u8; Self::LEN] {
         self.0.as_ref().as_ref()

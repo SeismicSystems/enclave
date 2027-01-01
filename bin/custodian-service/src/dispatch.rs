@@ -176,7 +176,7 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
 fn wrap_root_key(
     custodian: &Custodian,
     root_key_request_binding: [u8; 32],
-    encapsulation_key: &[u8],
+    encapsulation_key: &seismic_custodian_ipc::BootstrapPublicKey,
 ) -> anyhow::Result<WrappedRootKeyBytes> {
     let auth = VerifiedPeerAuthorization {
         root_key_request_binding,
