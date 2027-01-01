@@ -11,7 +11,7 @@ fn a_candidate_tx_io_pk_of_the_wrong_width_is_refused() {
         dir.path().join("network-manifest.json"),
         dir.path().join("candidate-tx-io-pk"),
     );
-    for width in [32, 33, 1183, 1185] {
+    for width in [32, 33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
         fs::write(dir.path().join("candidate-tx-io-pk"), vec![0x02u8; width]).unwrap();
         assert!(
             matches!(
@@ -21,8 +21,15 @@ fn a_candidate_tx_io_pk_of_the_wrong_width_is_refused() {
             "{width} bytes"
         );
     }
-    fs::write(dir.path().join("candidate-tx-io-pk"), vec![0x02u8; 1184]).unwrap();
-    assert_eq!(harvest.candidate_tx_io_public_key().unwrap().len(), 1184);
+    fs::write(
+        dir.path().join("candidate-tx-io-pk"),
+        vec![0x02u8; TxIoPublicKey::LEN],
+    )
+    .unwrap();
+    assert_eq!(
+        harvest.candidate_tx_io_public_key().unwrap().len(),
+        TxIoPublicKey::LEN
+    );
 }
 
 #[tokio::test]
