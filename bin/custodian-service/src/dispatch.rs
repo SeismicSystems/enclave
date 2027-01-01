@@ -176,7 +176,7 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
 fn wrap_root_key(
     custodian: &Custodian,
     root_key_request_binding: [u8; 32],
-    encapsulation_key: &[u8],
+    encapsulation_key: &seismic_custodian_ipc::BootstrapPublicKey,
 ) -> anyhow::Result<WrappedRootKeyBytes> {
     let auth = VerifiedPeerAuthorization {
         root_key_request_binding,
@@ -259,7 +259,7 @@ mod tests {
             Request::GetSnapshotKey { epoch: 0 },
             Request::WrapRootKey {
                 root_key_request_binding: BINDING,
-                encapsulation_key: vec![0; 33],
+                encapsulation_key: [0; seismic_custodian_ipc::BootstrapPublicKey::LEN].into(),
                 admitted_on: AdmittedOn::LivePolicy,
             },
             Request::RetireFoundingPolicy,
@@ -371,14 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn wrap_root_key_rejects_legacy_length_public_key() {
+    fn wrap_root_key_rejects_noncanonical_public_key() {
         let (_dir, luks) = tmp_luks();
         let state = with_root_key(&luks);
         let response = dispatch(
             &state,
             Request::WrapRootKey {
                 root_key_request_binding: [0u8; 32],
-                encapsulation_key: vec![0u8; 33],
+                encapsulation_key: [0xff; seismic_custodian_ipc::BootstrapPublicKey::LEN].into(),
                 admitted_on: AdmittedOn::LivePolicy,
             },
         );

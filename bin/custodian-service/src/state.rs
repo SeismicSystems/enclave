@@ -110,7 +110,7 @@ struct PendingAttempt {
 pub enum CreateAttemptOutcome {
     Created {
         attempt_id: AttemptId,
-        encapsulation_key: Vec<u8>,
+        encapsulation_key: seismic_custodian_ipc::BootstrapPublicKey,
     },
     RootKeyAlreadyPresent,
     /// The candidate could not be resolved: the manifest is missing, does
@@ -456,7 +456,10 @@ mod tests {
     }
 
     /// Responder side of the handshake, straight against the library.
-    fn wrap_for(responder: &Custodian, encapsulation_key: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    fn wrap_for(
+        responder: &Custodian,
+        encapsulation_key: seismic_custodian_ipc::BootstrapPublicKey,
+    ) -> (Vec<u8>, Vec<u8>) {
         let wrapped = responder
             .wrap_root_key_for_peer(
                 &VerifiedPeerAuthorization {
@@ -468,7 +471,7 @@ mod tests {
         (wrapped.kem_ciphertext, wrapped.wrapped)
     }
 
-    fn created(state: &CustodianState) -> (AttemptId, Vec<u8>) {
+    fn created(state: &CustodianState) -> (AttemptId, seismic_custodian_ipc::BootstrapPublicKey) {
         let CreateAttemptOutcome::Created {
             attempt_id,
             encapsulation_key,

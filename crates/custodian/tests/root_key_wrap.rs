@@ -65,7 +65,7 @@ fn refuses_a_noncanonical_encapsulation_key() {
     let invalid = [0xff; RootKeyKem::ENCAPSULATION_KEY_LEN];
     assert!(
         Custodian::new([0x42; 32])
-            .wrap_root_key_for_peer(&auth, &invalid)
+            .wrap_root_key_for_peer(&auth, &invalid.into())
             .is_err()
     );
 }

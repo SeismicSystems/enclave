@@ -109,7 +109,7 @@ impl CustodianClient {
     pub async fn wrap_root_key(
         &mut self,
         root_key_request_binding: [u8; 32],
-        encapsulation_key: Vec<u8>,
+        encapsulation_key: crate::BootstrapPublicKey,
         admitted_on: AdmittedOn,
     ) -> Result<WrappedRootKeyBytes, IpcError> {
         match self
@@ -229,7 +229,7 @@ mod tests {
 
         let attempt = RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([3; 32]),
-            encapsulation_key: vec![4; 1184],
+            encapsulation_key: [4; crate::BootstrapPublicKey::LEN].into(),
         };
         let (mut client, server) =
             scripted_client(Response::RootKeyBootstrapAttemptCreated(attempt.clone()));

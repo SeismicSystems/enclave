@@ -41,7 +41,9 @@ use seismic_attestation::{
     generate_evidence, verify_evidence_with_predicate,
 };
 use seismic_attestation_rpc::{RootKeyRequest, RootKeyResponse};
-use seismic_custodian_ipc::{AdmittedOn, CustodianClient, IpcError, WrappedRootKeyBytes};
+use seismic_custodian_ipc::{
+    AdmittedOn, BootstrapPublicKey, CustodianClient, IpcError, WrappedRootKeyBytes,
+};
 
 /// Requester step 1: build the request the booting node POSTs to a peer.
 ///
@@ -51,7 +53,7 @@ use seismic_custodian_ipc::{AdmittedOn, CustodianClient, IpcError, WrappedRootKe
 /// process.
 pub fn build_root_key_request(
     network_id: &NetworkId,
-    encapsulation_key: Vec<u8>,
+    encapsulation_key: BootstrapPublicKey,
     attestation_type: AttestationType,
 ) -> Result<RootKeyRequest> {
     let mut nonce_b = [0u8; 32];
@@ -59,9 +61,6 @@ pub fn build_root_key_request(
         .try_fill_bytes(&mut nonce_b)
         .context("generating the root-key handshake nonce")?;
 
-    let encapsulation_key: [u8; _] = encapsulation_key
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("invalid custodian encapsulation key length"))?;
     let binding = root_key_request_binding(network_id, &nonce_b, &encapsulation_key);
     let evidence = generate_evidence(attestation_type, binding.binding64())
         .context("generating requester attestation evidence")?;
@@ -141,7 +140,7 @@ pub async fn answer_root_key_request(
         custodian,
         admitted_on,
         expected,
-        request.encapsulation_key.to_vec(),
+        request.encapsulation_key.clone(),
     )
     .await?;
     let kem_ciphertext: [u8; _] = wrap
@@ -176,7 +175,7 @@ pub(crate) async fn wrap_for_admitted_requester(
     custodian: &mut CustodianClient,
     admitted_on: AdmittedOn,
     request_binding: RootKeyRequestBinding,
-    encapsulation_key: Vec<u8>,
+    encapsulation_key: BootstrapPublicKey,
 ) -> Result<WrappedRootKeyBytes, AnswerError> {
     custodian
         .wrap_root_key(request_binding.into_bytes(), encapsulation_key, admitted_on)

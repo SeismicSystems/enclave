@@ -8,7 +8,7 @@ mod ml_kem;
 
 pub use ml_dsa::MlDsa65;
 pub use ml_kem::MlKem768;
-pub use seismic_key_types::TxIoPublicKey;
+pub use seismic_key_types::{BootstrapPublicKey, TxIoPublicKey};
 
 use aes_gcm::{Aes256Gcm, Key};
 use subtle::ConstantTimeEq;
@@ -27,6 +27,7 @@ pub type TxKem = MlKem768;
 
 /// The fixed algorithm for the v2 attested root-key exchange.
 pub type RootKeyKem = MlKem768;
+const _: () = assert!(BootstrapPublicKey::LEN == RootKeyKem::ENCAPSULATION_KEY_LEN);
 
 const _: () = assert!(TxIoPublicKey::LEN == TxKem::ENCAPSULATION_KEY_LEN);
 

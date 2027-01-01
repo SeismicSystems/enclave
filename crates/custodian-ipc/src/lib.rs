@@ -27,7 +27,7 @@ pub use client::{
     InstallRootKeyFromVerifiedBootstrapResponseResult,
 };
 pub use error::IpcError;
-pub use seismic_key_types::TxIoPublicKey;
+pub use seismic_key_types::{BootstrapPublicKey, TxIoPublicKey};
 // The pure encode/decode internals stay crate-private; consumers frame
 // messages through these I/O functions (or the client/server above them).
 // Re-exporting more later is additive, so start minimal — this crate's API
