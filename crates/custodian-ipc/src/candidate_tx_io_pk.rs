@@ -99,14 +99,33 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("candidate-tx-io-pk");
 
-        write(&path, &[0x02; 33]).expect("first write");
-        write(&path, &[0x03; 33]).expect("a restart's re-mint");
+        write(&path, &[0x02; TxIoPublicKey::LEN].into()).expect("first write");
+        write(&path, &[0x03; TxIoPublicKey::LEN].into()).expect("a restart's re-mint");
 
-        assert_eq!(fs::read(&path).expect("read back"), [0x03; 33]);
-        assert_eq!(read(&path).expect("read"), Some(vec![0x03; 33]));
+        assert_eq!(
+            fs::read(&path).expect("read back"),
+            [0x03; TxIoPublicKey::LEN]
+        );
+        assert_eq!(
+            read(&path).expect("read"),
+            Some([0x03; TxIoPublicKey::LEN].into())
+        );
         let mode = fs::metadata(&path).expect("stat").permissions().mode();
         assert_eq!(mode & 0o777, CANDIDATE_TX_IO_PK_FILE_MODE);
         assert!(!path.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn malformed_candidates_are_not_missing_or_truncated_to_fit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("candidate");
+        for len in [0, 33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
+            fs::write(&path, vec![0; len]).unwrap();
+            assert!(matches!(
+                read(&path),
+                Err(CandidateTxIoPkFileError::Length { .. })
+            ));
+        }
     }
 
     #[test]
@@ -115,7 +134,7 @@ mod tests {
         let path = dir.path().join("candidate-tx-io-pk");
 
         remove_stale(&path).expect("no previous candidate");
-        write(&path, &[0x02; 33]).expect("write");
+        write(&path, &[0x02; TxIoPublicKey::LEN].into()).expect("write");
         remove_stale(&path).expect("remove the previous candidate");
         assert_eq!(read(&path).expect("read"), None);
     }

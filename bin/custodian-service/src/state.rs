@@ -424,7 +424,7 @@ mod tests {
     const MANIFEST: &[u8] =
         include_bytes!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
 
-    fn fixture_founding_tx_io_pk() -> Vec<u8> {
+    fn fixture_founding_tx_io_pk() -> TxIoPublicKey {
         Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap()
     }
 
@@ -714,7 +714,8 @@ mod tests {
             };
             let message = format!("{error:#}");
             assert!(
-                message.contains(&format!("founding_tx_io_pk of {} bytes", wrong.len() / 2)),
+                message.contains("founding_tx_io_pk")
+                    && message.contains(&format!("got {} hex digits", wrong.len())),
                 "{message}"
             );
         }

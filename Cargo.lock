@@ -5778,8 +5778,10 @@ dependencies = [
 name = "seismic-key-types"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "serde",
  "serde_bytes",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 

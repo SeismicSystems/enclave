@@ -199,8 +199,7 @@ mod tests {
         let network_id = NetworkId::from_bytes([0x11; 32]);
         let nonce = [0x33; 32];
 
-        let mut tx_io_pk = [0x22; 33];
-        tx_io_pk[0] = 0x02;
+        let tx_io_pk = TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]);
         let mut eph_pk_b = [0x44; 33];
         eph_pk_b[0] = 0x02;
         let mut eph_pk_a = [0x55; 33];
@@ -208,7 +207,7 @@ mod tests {
 
         assert_eq!(
             hex::encode(tx_io_binding(&network_id, &tx_io_pk, 7)),
-            "226d77df41e0a51c6173fdbc58df2302aeea627a9051c051afc861ebc4a16f46"
+            "edd43484e9c02398fbf5450d0f8afca811d818df7578f56e5469b1438469d463"
         );
         assert_eq!(
             hex::encode(root_key_request_binding(&network_id, &nonce, &eph_pk_b).as_bytes()),
@@ -234,7 +233,7 @@ mod tests {
                 &[0x99; 48],
                 &tx_io_pk
             )),
-            "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38"
+            "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a"
         );
     }
 
@@ -258,7 +257,7 @@ mod tests {
     fn bindings_diverge_across_harvests() {
         let node_pk = [0x88; 32];
         let consensus_pk = [0x99; 48];
-        let tx_io_pk = [0x02; 33];
+        let tx_io_pk = TxIoPublicKey::from([0x02; TxIoPublicKey::LEN]);
 
         let harvest_a = founding_keys_binding(&[0xAA; 32], &node_pk, &consensus_pk, &tx_io_pk);
         let harvest_b = founding_keys_binding(&[0xBB; 32], &node_pk, &consensus_pk, &tx_io_pk);

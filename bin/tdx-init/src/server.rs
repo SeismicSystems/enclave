@@ -114,20 +114,27 @@ mod tests {
 
     #[test]
     fn a_founding_tx_io_pk_of_the_wrong_width_is_a_400() {
-        assert!(check_founding_tx_io_pk_width(&[0xab; TxKem::ENCAPSULATION_KEY_LEN]).is_ok());
-
-        // A pre-KEM compressed secp256k1 point, and off-by-one widths.
-        for len in [
-            33,
-            TxKem::ENCAPSULATION_KEY_LEN - 1,
-            TxKem::ENCAPSULATION_KEY_LEN + 1,
-        ] {
-            let err = check_founding_tx_io_pk_width(&vec![0x03; len]).unwrap_err();
-            assert!(
-                err.to_string()
-                    .contains(&format!("founding_tx_io_pk is {len} bytes")),
-                "{err}"
-            );
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use seismic_custodian_ipc::TxIoPublicKey;
+        let manifest =
+            include_str!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
+        let (_, key) = manifest.split_once(r#""founding_tx_io_pk": "0x"#).unwrap();
+        let (key, _) = key.split_once('"').unwrap();
+        for len in [33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
+            let network = tdx_init_config::NetworkConfig {
+                manifest_base64: STANDARD.encode(manifest.replace(key, &"03".repeat(len))),
+                reth_genesis_base64: STANDARD.encode("{}"),
+                summit_genesis_base64: STANDARD.encode(""),
+                bootnodes: vec![],
+            };
+            let config = InitConfig {
+                network,
+                node: tdx_init_config::NodeConfig {
+                    external_ip: "203.0.113.1".parse().unwrap(),
+                },
+            };
+            let err = TdxInitError::from(config.validate().unwrap_err());
+            assert!(format!("{err:?}").contains("founding_tx_io_pk"), "{err:?}");
             assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
         }
     }

@@ -568,13 +568,6 @@ mod tests {
     const CONSENSUS_PK_HEX: &str = "999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999";
     const TX_IO_PK_HEX: &str = "022222222222222222222222222222222222222222222222222222222222222222";
 
-    /// [`TX_IO_PK_HEX`] as bytes, the tx-io key the frozen vectors bind.
-    const TX_IO_PK: [u8; 33] = {
-        let mut pk = [0x22; 33];
-        pk[0] = 0x02;
-        pk
-    };
-
     /// A policy that parses. Its measurements never get checked in the
     /// fabricated cases: those fail before verification, which is the point —
     /// no test here reaches live DCAP.
@@ -875,14 +868,27 @@ mod tests {
     /// One job, one binding: a quote from a platform whose measurements this
     /// policy format cannot pin is rejected without any collateral fetching.
     #[tokio::test]
+    async fn live_harvest_rejects_old_or_truncated_keys_before_verification() {
+        for len in [33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
+            let mut input = record(&record_json(NO_ATTESTATION));
+            input.candidate_tx_io_public_key = "aa".repeat(len);
+            let err = verify_harvest(input, policy(VALID_POLICY), None)
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("candidate_tx_io_public_key"),
+                "{err}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn non_azure_evidence_is_rejected() {
-        let error = verify_harvest(
-            record(&record_json(NO_ATTESTATION)),
-            policy(VALID_POLICY),
-            None,
-        )
-        .await
-        .unwrap_err();
+        let mut input = record(&record_json(NO_ATTESTATION));
+        input.candidate_tx_io_public_key = "22".repeat(TxIoPublicKey::LEN);
+        let error = verify_harvest(input, policy(VALID_POLICY), None)
+            .await
+            .unwrap_err();
         assert!(
             format!("{error:#}").contains("expected azure-tdx or gcp-tdx evidence"),
             "{error:#}"
@@ -923,10 +929,15 @@ mod tests {
     /// zero-padded to 64 bytes.
     #[test]
     fn bindings_match_frozen_vectors() {
-        let harvest = harvest_binding(&[0x77; 32], &[0x88; 32], &[0x99; 48], &TX_IO_PK);
+        let harvest = harvest_binding(
+            &[0x77; 32],
+            &[0x88; 32],
+            &[0x99; 48],
+            &TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]),
+        );
         assert_eq!(
             hex::encode(&harvest[..32]),
-            "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38"
+            "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a"
         );
         assert_eq!(&harvest[32..], &[0u8; 32]);
 
@@ -990,12 +1001,8 @@ mod tests {
             archive.consensus_public_key
         );
         assert_eq!(
-            decode_hex_bytes(
-                "candidate_tx_io_public_key",
-                &record.candidate_tx_io_public_key
-            )
-            .unwrap(),
-            archive.candidate_tx_io_public_key
+            hex::decode(&record.candidate_tx_io_public_key).unwrap(),
+            archive.candidate_tx_io_public_key.as_ref()
         );
         assert_eq!(
             record.evidence.attestation_type(),
@@ -1006,7 +1013,12 @@ mod tests {
     #[test]
     fn report_carries_every_quoted_register() {
         let verified = VerifiedAzureAttestation {
-            binding: harvest_binding(&[0x77; 32], &[0x88; 32], &[0x99; 48], &TX_IO_PK),
+            binding: harvest_binding(
+                &[0x77; 32],
+                &[0x88; 32],
+                &[0x99; 48],
+                &TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]),
+            ),
             guest_measurements: AzureGuestMeasurements {
                 pcrs: HashMap::from([(11, [0xbb; 32]), (4, [0x44; 32]), (9, [0x99; 32])]),
             },
@@ -1021,7 +1033,7 @@ mod tests {
         assert_eq!(
             report["binding"],
             format!(
-                "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38{}",
+                "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a{}",
                 "00".repeat(32)
             )
         );

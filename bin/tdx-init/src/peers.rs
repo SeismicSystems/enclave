@@ -296,10 +296,10 @@ mod tests {
     fn holds_the_pinned_candidate_only_when_the_file_names_the_pin() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("candidate-tx-io-pk");
-        let pin = [0x02; 33];
+        let pin = TxIoPublicKey::from([0x02; TxIoPublicKey::LEN]);
 
         assert!(!holds_pinned_candidate(&path, &pin).unwrap(), "no file");
-        candidate_tx_io_pk::write(&path, &[0x03; 33]).unwrap();
+        candidate_tx_io_pk::write(&path, &[0x03; TxIoPublicKey::LEN].into()).unwrap();
         assert!(!holds_pinned_candidate(&path, &pin).unwrap(), "another key");
         candidate_tx_io_pk::write(&path, &pin).unwrap();
         assert!(holds_pinned_candidate(&path, &pin).unwrap());
