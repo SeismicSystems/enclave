@@ -8,7 +8,7 @@ use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
 
 pub use seismic_attestation::AttestationExchangeMessage;
-use seismic_crypto::pq::{Kem, RootKeyKem, TxKem};
+use seismic_crypto::pq::{Kem, RootKeyKem};
 
 /// Network-facing attestation evidence methods.
 ///
@@ -77,24 +77,11 @@ pub struct RootKeyResponse {
     pub evidence: AttestationExchangeMessage,
 }
 
-/// Check the key width before including the public key in founding or runtime evidence.
-pub fn check_tx_io_pk_width(pk: &[u8]) -> Result<(), String> {
-    let expected = TxKem::ENCAPSULATION_KEY_LEN;
-    let found = pk.len();
-    if found == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "tx-io public key must be {expected} bytes, found {found}"
-        ))
-    }
-}
-
 /// Complete evidence needed by a relying client to authenticate a tx-io key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TxIoAttestationResponse {
     /// The encapsulation key claimed by, and bound into, `evidence`.
-    pub tx_io_pk: Vec<u8>,
+    pub tx_io_pk: seismic_attestation::bindings::TxIoPublicKey,
     /// The requested tx-io key epoch.
     pub epoch: u64,
     /// Complete backend evidence envelope. The relying client must verify this

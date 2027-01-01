@@ -218,10 +218,10 @@ mod tests {
     #[tokio::test]
     async fn new_methods_map_successful_responses() {
         let (mut client, server) = scripted_client(Response::TxIoPublicKey(TxIoPublicKeyBytes {
-            pk: vec![2; 33],
+            pk: [2; crate::TxIoPublicKey::LEN].into(),
         }));
         let public_key = client.get_tx_io_public_key(7).await.expect("public key");
-        assert_eq!(public_key.pk, [2; 33]);
+        assert_eq!(public_key.pk.as_ref(), [2; crate::TxIoPublicKey::LEN]);
         assert!(matches!(
             server.await.expect("server task"),
             Request::GetTxIoPublicKey { epoch: 7 }

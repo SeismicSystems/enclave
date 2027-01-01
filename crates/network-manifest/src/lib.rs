@@ -20,6 +20,7 @@
 //! (2-space indent, key-sorted, single trailing newline); the parser accepts
 //! any key order — ordering matters only because the bytes are hashed.
 
+pub use seismic_key_types::TxIoPublicKey;
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -123,11 +124,9 @@ pub struct NetworkManifestV1 {
     /// It is the founding key, never "the current key": later epochs and root
     /// versions are anchored elsewhere.
     ///
-    /// The KEM encapsulation key, opaque here. Only the hex encoding is
-    /// checked, here and in the custodian, which compares bytes: a pin that
-    /// is not a key some root key derives matches no candidate.
-    #[serde(deserialize_with = "hex_bytes")]
-    pub founding_tx_io_pk: Vec<u8>,
+    /// Reject wrong-width pins before any founder can discard its candidate.
+    #[serde(deserialize_with = "hex_tx_io_pk")]
+    pub founding_tx_io_pk: TxIoPublicKey,
 }
 
 /// Execution-layer (reth) identity.
@@ -256,16 +255,23 @@ fn hex_20<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 20], D::Err
     decode_fixed_hex(deserializer)
 }
 
-fn hex_bytes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+fn hex_tx_io_pk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TxIoPublicKey, D::Error> {
     let s = String::deserialize(deserializer)?;
     let digits = s.strip_prefix("0x").ok_or_else(|| {
         serde::de::Error::custom(format!("expected 0x-prefixed hex string, got {s:?}"))
     })?;
-    if digits.is_empty() {
-        return Err(serde::de::Error::custom("empty founding tx-io public key"));
+    if digits.len() != 2 * TxIoPublicKey::LEN {
+        return Err(serde::de::Error::custom(format!(
+            "founding_tx_io_pk must be {} bytes ({} hex digits), got {} hex digits",
+            TxIoPublicKey::LEN,
+            2 * TxIoPublicKey::LEN,
+            digits.len()
+        )));
     }
-    hex::decode(digits)
-        .map_err(|err| serde::de::Error::custom(format!("expected hex string, got {s:?}: {err}")))
+    let mut key = [0; TxIoPublicKey::LEN];
+    hex::decode_to_slice(digits, &mut key)
+        .map_err(|err| serde::de::Error::custom(format!("invalid founding_tx_io_pk: {err}")))?;
+    Ok(key.into())
 }
 
 fn decode_fixed_hex<'de, D: Deserializer<'de>, const N: usize>(

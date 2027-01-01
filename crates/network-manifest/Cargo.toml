@@ -13,6 +13,7 @@ description = "Network-manifest schema (NetworkManifestV1) and network_id deriva
 workspace = true
 
 [dependencies]
+seismic-key-types.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
