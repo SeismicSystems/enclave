@@ -61,8 +61,7 @@ pub trait AttestationRpc {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RootKeyRequest {
     pub nonce_b: [u8; 32],
-    #[serde(with = "serde_bytes")]
-    pub encapsulation_key: [u8; RootKeyKem::ENCAPSULATION_KEY_LEN],
+    pub encapsulation_key: seismic_attestation::bindings::BootstrapPublicKey,
     pub evidence: AttestationExchangeMessage,
 }
 

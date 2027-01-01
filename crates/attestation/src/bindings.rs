@@ -12,7 +12,7 @@
 //! [`crate::generate_evidence`] or [`crate::verify_evidence_with_policy`].
 
 use crate::manifest::NetworkId;
-pub use seismic_key_types::TxIoPublicKey;
+pub use seismic_key_types::{BootstrapPublicKey, TxIoPublicKey};
 use sha2::{Digest, Sha256};
 
 /// Digest of [`root_key_request_binding`]: what the requester's quote covers,
@@ -52,7 +52,7 @@ impl RootKeyRequestBinding {
 pub fn root_key_request_binding(
     network_id: &NetworkId,
     nonce_b: &[u8; 32],
-    encapsulation_key: &[u8],
+    encapsulation_key: &BootstrapPublicKey,
 ) -> RootKeyRequestBinding {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-root-key-req-v2:");
@@ -195,7 +195,7 @@ mod tests {
         let nonce = [0x33; 32];
 
         let tx_io_pk = TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]);
-        let encapsulation_key = [0x44; 1184];
+        let encapsulation_key = BootstrapPublicKey::from([0x44; BootstrapPublicKey::LEN]);
         let kem_ciphertext = [0x55; 1088];
         let request = root_key_request_binding(&network_id, &nonce, &encapsulation_key);
 
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn bindings_diverge_across_networks() {
         let nonce = [0x33; 32];
-        let encapsulation_key = [0x44; 1184];
+        let encapsulation_key = BootstrapPublicKey::from([0x44; BootstrapPublicKey::LEN]);
 
         let binding_net_a = root_key_request_binding(
             &NetworkId::from_bytes([0xAA; 32]),

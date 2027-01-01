@@ -12,17 +12,27 @@ use anyhow::{Context, Result, ensure};
 use rand::{TryRngCore as _, rngs::OsRng};
 use seismic_crypto::{
     AESGCM_NONCE_SIZE, AesKeyDomain, Nonce,
-    pq::{Kem, RootKeyKem},
+    pq::{BootstrapPublicKey, Kem, RootKeyKem},
 };
 use zeroize::Zeroizing;
 
 /// Generate a fresh key pair for one requester attempt. Only the public half leaves the custodian.
-pub fn generate_bootstrap_keypair() -> Result<(<RootKeyKem as Kem>::DecapsulationKey, Vec<u8>)> {
+pub fn generate_bootstrap_keypair()
+-> Result<(<RootKeyKem as Kem>::DecapsulationKey, BootstrapPublicKey)> {
     let mut seed = Zeroizing::new([0u8; 64]);
     OsRng
         .try_fill_bytes(seed.as_mut())
         .context("generating bootstrap key material")?;
-    Ok(RootKeyKem::keypair_from_seed(&seed)?)
+    let (secret, public) = RootKeyKem::keypair_from_seed(&seed)?;
+    let bytes: [u8; BootstrapPublicKey::LEN] =
+        public
+            .try_into()
+            .map_err(|key: Vec<u8>| seismic_crypto::CryptoError::InvalidLength {
+                field: "bootstrap public key",
+                expected: BootstrapPublicKey::LEN,
+                actual: key.len(),
+            })?;
+    Ok((secret, bytes.into()))
 }
 
 /// Attestation-verified permission to release `root_key` to one peer.
@@ -58,9 +68,9 @@ impl Custodian {
     pub fn wrap_root_key_for_peer(
         &self,
         auth: &VerifiedPeerAuthorization,
-        encapsulation_key: &[u8],
+        encapsulation_key: &BootstrapPublicKey,
     ) -> Result<WrappedRootKey> {
-        let (kem_ciphertext, shared) = RootKeyKem::encapsulate(encapsulation_key)?;
+        let (kem_ciphertext, shared) = RootKeyKem::encapsulate(encapsulation_key.as_ref())?;
         let mut nonce = Nonce([0; AESGCM_NONCE_SIZE]);
         OsRng
             .try_fill_bytes(&mut nonce.0)

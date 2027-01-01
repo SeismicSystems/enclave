@@ -401,7 +401,7 @@ mod tests {
     fn wrap_request() -> Request {
         Request::WrapRootKey {
             root_key_request_binding: [0; 32],
-            encapsulation_key: vec![0; 1184],
+            encapsulation_key: [0; crate::BootstrapPublicKey::LEN].into(),
             admitted_on: crate::messages::AdmittedOn::LivePolicy,
         }
     }
