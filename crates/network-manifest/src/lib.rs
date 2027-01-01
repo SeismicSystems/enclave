@@ -20,6 +20,8 @@
 //! (2-space indent, key-sorted, single trailing newline); the parser accepts
 //! any key order — ordering matters only because the bytes are hashed.
 
+mod archive;
+pub use archive::{ArchivedNetworkManifestV1, ArchivedTxIoPublicKey};
 pub use seismic_key_types::TxIoPublicKey;
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
@@ -104,7 +106,8 @@ impl fmt::Debug for NetworkId {
 /// change the id.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NetworkManifestV1 {
+#[serde(bound(deserialize = "K: ManifestKey"))]
+pub struct NetworkManifestV1<K = TxIoPublicKey> {
     pub manifest_version: u64,
     /// Human label; intentionally part of the hash (intent is identity).
     pub name: String,
@@ -126,7 +129,7 @@ pub struct NetworkManifestV1 {
     ///
     /// Reject wrong-width pins before any founder can discard its candidate.
     #[serde(deserialize_with = "hex_tx_io_pk")]
-    pub founding_tx_io_pk: TxIoPublicKey,
+    pub founding_tx_io_pk: K,
 }
 
 /// Execution-layer (reth) identity.
@@ -214,6 +217,18 @@ impl NetworkManifestV1 {
     /// bytes via [`NetworkId::from_manifest_bytes`] — never from a
     /// re-serialization of the parsed value.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse(bytes)
+    }
+
+    /// Read historical deployments for offline replay. Node configuration
+    /// always calls `from_json_bytes`, which only produces a current pin.
+    pub fn from_archived_json_bytes(
+        bytes: &[u8],
+    ) -> Result<ArchivedNetworkManifestV1, ManifestError> {
+        Self::parse(bytes)
+    }
+
+    fn parse<K: ManifestKey>(bytes: &[u8]) -> Result<NetworkManifestV1<K>, ManifestError> {
         // Probe the version before the strict parse: a future-version manifest
         // carries fields this schema doesn't know, and "unsupported
         // manifest_version 2" is the actionable error, not "unknown field".
@@ -255,22 +270,42 @@ fn hex_20<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 20], D::Err
     decode_fixed_hex(deserializer)
 }
 
-fn hex_tx_io_pk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TxIoPublicKey, D::Error> {
+trait ManifestKey: Sized {
+    fn decode(digits: &str) -> Result<Self, String>;
+}
+
+impl ManifestKey for TxIoPublicKey {
+    fn decode(digits: &str) -> Result<Self, String> {
+        current_key(digits)
+    }
+}
+
+impl ManifestKey for ArchivedTxIoPublicKey {
+    fn decode(digits: &str) -> Result<Self, String> {
+        Self::from_hex(digits)
+    }
+}
+
+fn hex_tx_io_pk<'de, D: Deserializer<'de>, K: ManifestKey>(deserializer: D) -> Result<K, D::Error> {
     let s = String::deserialize(deserializer)?;
-    let digits = s.strip_prefix("0x").ok_or_else(|| {
-        serde::de::Error::custom(format!("expected 0x-prefixed hex string, got {s:?}"))
-    })?;
+    let digits = s
+        .strip_prefix("0x")
+        .ok_or_else(|| serde::de::Error::custom("founding_tx_io_pk must be 0x-prefixed hex"))?;
+    K::decode(digits).map_err(serde::de::Error::custom)
+}
+
+fn current_key(digits: &str) -> Result<TxIoPublicKey, String> {
     if digits.len() != 2 * TxIoPublicKey::LEN {
-        return Err(serde::de::Error::custom(format!(
+        return Err(format!(
             "founding_tx_io_pk must be {} bytes ({} hex digits), got {} hex digits",
             TxIoPublicKey::LEN,
             2 * TxIoPublicKey::LEN,
             digits.len()
-        )));
+        ));
     }
     let mut key = [0; TxIoPublicKey::LEN];
     hex::decode_to_slice(digits, &mut key)
-        .map_err(|err| serde::de::Error::custom(format!("invalid founding_tx_io_pk: {err}")))?;
+        .map_err(|err| format!("invalid founding_tx_io_pk: {err}"))?;
     Ok(key.into())
 }
 

@@ -156,7 +156,7 @@ impl InitConfig {
 /// file's `config` section, which lies outside the header. Only the
 /// cross-checked field is parsed: the rest of the schema is reth's.
 pub fn check_reth_genesis(
-    manifest: &NetworkManifestV1,
+    manifest: &NetworkManifestV1<impl AsRef<[u8]>>,
     genesis: &[u8],
 ) -> Result<(), InvalidRethGenesis> {
     #[derive(Deserialize)]
@@ -189,7 +189,7 @@ pub fn check_reth_genesis(
 /// this check as the assembled file does. Only the cross-checked field is
 /// parsed: the rest of the schema is summit's.
 pub fn check_summit_genesis(
-    manifest: &NetworkManifestV1,
+    manifest: &NetworkManifestV1<impl AsRef<[u8]>>,
     genesis: &[u8],
 ) -> Result<(), InvalidSummitGenesis> {
     #[derive(Deserialize)]
