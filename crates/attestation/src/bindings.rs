@@ -5,9 +5,8 @@
 //! exception, predating the manifest and so omitting `network_id`. The layout
 //! rule: domain string first, then fixed-length fields (`network_id` 32,
 //! nonces 32, compressed secp256k1 points 33, ed25519 32, BLS12-381 MinPk 48,
-//! epochs 8 BE) and at most one variable-length field (the tx-io
-//! encapsulation key, or the tail) — this keeps plain concatenation injective
-//! without length prefixes. The fixed sizes are enforced by the signatures.
+//! epochs 8 BE, fixed-width tx-io key) and at most one variable-length tail. This keeps
+//! plain concatenation injective without length prefixes. The fixed sizes are enforced by the signatures.
 //! Both sides of the root-key handshake
 //! verify the peer's binding against *their own* [`NetworkId`]; mismatch is a
 //! hard reject.
@@ -17,6 +16,7 @@
 //! [`crate::generate_evidence`] or [`crate::verify_evidence_with_policy`].
 
 use crate::manifest::NetworkId;
+pub use seismic_key_types::TxIoPublicKey;
 use sha2::{Digest, Sha256};
 
 /// Digest of [`root_key_request_binding`]: what the requester's quote covers,
@@ -82,7 +82,7 @@ pub fn root_key_response_binding(
     hasher.finalize().into()
 }
 /// Binding for TxSeismic tx_io public key evidence.
-pub fn tx_io_binding(network_id: &NetworkId, tx_io_pk: &[u8], epoch: u64) -> [u8; 32] {
+pub fn tx_io_binding(network_id: &NetworkId, tx_io_pk: &TxIoPublicKey, epoch: u64) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-tx-io-v1:");
     hasher.update(network_id.as_bytes());
@@ -139,7 +139,36 @@ pub fn founding_keys_binding(
     harvest_nonce: &[u8; 32],
     summit_node_pk: &[u8; 32],      // ed25519 node identity
     summit_consensus_pk: &[u8; 48], // BLS12-381 MinPk
-    candidate_tx_io_pk: &[u8],      // the candidate root_key's tx_io_pk@0
+    candidate_tx_io_pk: &TxIoPublicKey,
+) -> [u8; 32] {
+    founding_digest(
+        harvest_nonce,
+        summit_node_pk,
+        summit_consensus_pk,
+        candidate_tx_io_pk,
+    )
+}
+
+/// Replay a signed pre-KEM archive without accepting legacy keys in live harvests.
+pub fn legacy_founding_keys_binding(
+    harvest_nonce: &[u8; 32],
+    summit_node_pk: &[u8; 32],
+    summit_consensus_pk: &[u8; 48],
+    candidate_tx_io_pk: &[u8; 33],
+) -> [u8; 32] {
+    founding_digest(
+        harvest_nonce,
+        summit_node_pk,
+        summit_consensus_pk,
+        candidate_tx_io_pk,
+    )
+}
+
+fn founding_digest(
+    harvest_nonce: &[u8; 32],
+    summit_node_pk: &[u8; 32],
+    summit_consensus_pk: &[u8; 48],
+    candidate_tx_io_pk: &[u8],
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-founding-keys-v1:");

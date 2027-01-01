@@ -212,9 +212,8 @@ impl fmt::Debug for TxIoSecretKeyBytes {
 /// Public half of a tx-io keypair, returned to the attestation service.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxIoPublicKeyBytes {
-    /// The KEM encapsulation key, opaque to this crate.
-    #[serde(with = "serde_bytes")]
-    pub pk: Vec<u8>,
+    /// The KEM encapsulation key.
+    pub pk: crate::TxIoPublicKey,
 }
 
 /// Opaque correlation token for one requester-side root-key bootstrap attempt.

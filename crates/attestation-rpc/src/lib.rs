@@ -94,7 +94,7 @@ pub struct RootKeyResponse {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TxIoAttestationResponse {
     /// The encapsulation key claimed by, and bound into, `evidence`.
-    pub tx_io_pk: Vec<u8>,
+    pub tx_io_pk: seismic_attestation::bindings::TxIoPublicKey,
     /// The requested tx-io key epoch.
     pub epoch: u64,
     /// Complete backend evidence envelope. The relying client must verify this

@@ -47,7 +47,9 @@ use jsonrpsee::http_client::HttpClientBuilder;
 use seismic_attestation::{
     AttestationType, VerificationBundle, VerifiedEvidence, VerifiedSeismicAttestation,
     VerifyOptions,
-    bindings::{binding64_from_digest32, deploy_verification_binding, founding_keys_binding},
+    bindings::{
+        TxIoPublicKey, binding64_from_digest32, deploy_verification_binding, founding_keys_binding,
+    },
     verify_archived_evidence_with_policy, verify_evidence_with_policy,
 };
 use seismic_attestation_rpc::AttestationRpcClient as _;
@@ -312,10 +314,11 @@ pub async fn verify_harvest(
     let node_public_key = decode_hex_field::<32>("node_public_key", &record.node_public_key)?;
     let consensus_public_key =
         decode_hex_field::<48>("consensus_public_key", &record.consensus_public_key)?;
-    let candidate_tx_io_public_key = decode_hex_bytes(
-        "candidate_tx_io_public_key",
-        &record.candidate_tx_io_public_key,
-    )?;
+    let candidate_tx_io_public_key =
+        TxIoPublicKey::from(decode_hex_field::<{ TxIoPublicKey::LEN }>(
+            "candidate_tx_io_public_key",
+            &record.candidate_tx_io_public_key,
+        )?);
     let binding = harvest_binding(
         &harvest_nonce,
         &node_public_key,
@@ -331,7 +334,9 @@ pub async fn verify_harvest(
             harvest_nonce,
             node_public_key,
             consensus_public_key,
-            candidate_tx_io_public_key,
+            candidate_tx_io_public_key: archive::ArchivedTxIoPublicKey::Current(
+                candidate_tx_io_public_key,
+            ),
             bundle,
             report: QuoteReport::from_verified(&verified)?,
         },
@@ -436,7 +441,7 @@ pub fn harvest_binding(
     nonce: &[u8; 32],
     node_pk: &[u8; 32],
     consensus_pk: &[u8; 48],
-    candidate_tx_io_pk: &[u8],
+    candidate_tx_io_pk: &TxIoPublicKey,
 ) -> [u8; 64] {
     binding64_from_digest32(founding_keys_binding(
         nonce,
@@ -493,12 +498,6 @@ fn expect_supported(evidence: &AttestationExchangeMessage) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Decode one variable-length hex record field, `0x` optional.
-fn decode_hex_bytes(field: &str, value: &str) -> anyhow::Result<Vec<u8>> {
-    let bare = value.strip_prefix("0x").unwrap_or(value);
-    hex::decode(bare).with_context(|| format!("record {field} is not valid hex"))
-}
-
 /// Decode one fixed-length hex field of the record, naming the field in every
 /// failure.
 ///
@@ -506,14 +505,17 @@ fn decode_hex_bytes(field: &str, value: &str) -> anyhow::Result<Vec<u8>> {
 /// quote, and the two look alike once the binding is computed — so each is
 /// rejected up front, by name.
 fn decode_hex_field<const N: usize>(field: &str, value: &str) -> anyhow::Result<[u8; N]> {
-    let bytes = decode_hex_bytes(field, value)?;
-    bytes.try_into().map_err(|bytes: Vec<u8>| {
-        anyhow::anyhow!(
-            "record {field} must be {N} bytes ({} hex chars), got {}",
-            N * 2,
-            bytes.len()
-        )
-    })
+    let bare = value.strip_prefix("0x").unwrap_or(value);
+    anyhow::ensure!(
+        bare.len() == 2 * N,
+        "record {field} must be {N} bytes ({} hex chars), got {} hex chars",
+        N * 2,
+        bare.len()
+    );
+    let mut bytes = [0; N];
+    hex::decode_to_slice(bare, &mut bytes)
+        .with_context(|| format!("record {field} is not valid hex"))?;
+    Ok(bytes)
 }
 
 #[cfg(test)]

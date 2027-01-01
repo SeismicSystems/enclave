@@ -38,7 +38,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use seismic_attestation::bindings::{binding64_from_digest32, founding_keys_binding};
 use seismic_attestation::{AttestationExchangeMessage, AttestationType, generate_evidence};
-use seismic_custodian_ipc::candidate_tx_io_pk;
+use seismic_custodian_ipc::{TxIoPublicKey, candidate_tx_io_pk};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -164,7 +164,7 @@ impl Harvest {
     }
 
     /// Read per request, since a custodian restart re-mints and rewrites it.
-    fn candidate_tx_io_public_key(&self) -> Result<Vec<u8>, HarvestError> {
+    fn candidate_tx_io_public_key(&self) -> Result<TxIoPublicKey, HarvestError> {
         candidate_tx_io_pk::read(&self.candidate_tx_io_pk_path)
             .map_err(|e| HarvestError::CandidateTxIoPk(e.to_string()))?
             .ok_or(HarvestError::NoCandidateTxIoPk)

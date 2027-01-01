@@ -26,7 +26,7 @@
 //! attestation service with no way to obtain `root_key`.
 
 use crate::error::{Result, TdxInitError};
-use seismic_custodian_ipc::candidate_tx_io_pk;
+use seismic_custodian_ipc::{TxIoPublicKey, candidate_tx_io_pk};
 use std::net::SocketAddr;
 use std::path::Path;
 use tdx_init_config::{Bootnode, BootnodeHost, NodeConfig};
@@ -127,11 +127,12 @@ pub(crate) fn derive_peer_lists(
 /// Whether the custodian's candidate, as its candidate tx_io_pk file names it,
 /// is the key the manifest pins. A missing file reads as `false`: the harvest
 /// cannot quote a box without one, so assemble cannot have pinned it.
-pub(crate) fn holds_pinned_candidate(candidate_tx_io_pk_path: &Path, pin: &[u8]) -> Result<bool> {
-    Ok(
-        candidate_tx_io_pk::read(candidate_tx_io_pk_path)?
-            .is_some_and(|candidate| candidate == pin),
-    )
+pub(crate) fn holds_pinned_candidate(
+    candidate_tx_io_pk_path: &Path,
+    pin: &TxIoPublicKey,
+) -> Result<bool> {
+    Ok(candidate_tx_io_pk::read(candidate_tx_io_pk_path)?
+        .is_some_and(|candidate| candidate == *pin))
 }
 
 /// The consensus address this node advertises to the cohort (`summit.env`'s

@@ -29,13 +29,12 @@
 //! state is held here, next to the key, so the only way to reset it is to lose
 //! the key.
 
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, anyhow};
 use rand::{TryRngCore as _, rngs::OsRng};
 use secp256k1::PublicKey;
-use seismic_crypto::pq::{Kem, TxKem};
 use seismic_custodian::{Custodian, EphemeralKeypair, unwrap_root_key};
 use seismic_custodian_ipc::{AdmittedOn, AttemptId};
-use seismic_network_manifest::NetworkManifestV1;
+use seismic_network_manifest::{NetworkManifestV1, TxIoPublicKey};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tracing::info;
@@ -63,7 +62,7 @@ enum RootKeyState {
     /// No root key: the manifest pins another key. Only the bootstrap methods
     /// act, and an install must derive the pin.
     Absent {
-        founding_tx_io_pk: Vec<u8>,
+        founding_tx_io_pk: TxIoPublicKey,
         attempt: Option<PendingAttempt>,
     },
     /// Root key held: derivations and wraps are served.
@@ -165,7 +164,7 @@ impl CustodianState {
 
     /// A custodian whose candidate the manifest does not pin, awaiting a
     /// root key that derives `founding_tx_io_pk`.
-    pub fn new_awaiting_root_key(founding_tx_io_pk: Vec<u8>, luks_keyfile: PathBuf) -> Self {
+    pub fn new_awaiting_root_key(founding_tx_io_pk: TxIoPublicKey, luks_keyfile: PathBuf) -> Self {
         Self {
             inner: Mutex::new(RootKeyState::Absent {
                 founding_tx_io_pk,
@@ -293,7 +292,7 @@ impl CustodianState {
 
         match &mut *state {
             RootKeyState::Candidate { .. } => {
-                return CreateAttemptOutcome::KeyGenerationFailed(anyhow!("unresolved candidate"));
+                CreateAttemptOutcome::KeyGenerationFailed(anyhow!("unresolved candidate"))
             }
             RootKeyState::Present { .. } => CreateAttemptOutcome::RootKeyAlreadyPresent,
             RootKeyState::Absent { attempt, .. } => {
@@ -393,24 +392,11 @@ impl CustodianState {
 /// The manifest's pin on `root_key`, read from the bytes tdx-init wrote.
 /// tdx-init validated them at POST time; the strict parse here is what lets
 /// this process rely on nothing but the file.
-///
-/// The schema keeps the pin opaque, so its width is checked here. A pin of any
-/// other width (a pre-KEM 33-byte secp256k1 key, a truncated value) equals no
-/// candidate and no installed key: without this check every founder would
-/// silently discard its candidate and wait for a root key that nobody holds.
-fn read_founding_tx_io_pk(manifest_path: &Path) -> Result<Vec<u8>> {
+fn read_founding_tx_io_pk(manifest_path: &Path) -> Result<TxIoPublicKey> {
     let bytes = std::fs::read(manifest_path)
         .with_context(|| format!("reading the network manifest {}", manifest_path.display()))?;
     let manifest = NetworkManifestV1::from_json_bytes(&bytes)
         .with_context(|| format!("parsing the network manifest {}", manifest_path.display()))?;
-    ensure!(
-        manifest.founding_tx_io_pk.len() == TxKem::ENCAPSULATION_KEY_LEN,
-        "the network manifest {} pins a founding_tx_io_pk of {} bytes, but a tx-io \
-         encapsulation key is {} bytes: no root key derives it",
-        manifest_path.display(),
-        manifest.founding_tx_io_pk.len(),
-        TxKem::ENCAPSULATION_KEY_LEN,
-    );
     Ok(manifest.founding_tx_io_pk)
 }
 

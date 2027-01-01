@@ -61,7 +61,7 @@ use jsonrpsee::http_client::HttpClientBuilder;
 use seismic_attestation::{
     AttestationExchangeMessage, AttestationType, NetworkId, SeismicMeasurementPolicy,
     TdxMeasurements, VerifiedSeismicAttestation, VerifyOptions,
-    bindings::{binding64_from_digest32, founding_keys_binding, tx_io_binding},
+    bindings::{TxIoPublicKey, binding64_from_digest32, founding_keys_binding, tx_io_binding},
     verify_evidence_with_policy,
 };
 use seismic_attestation_rpc::AttestationRpcClient;
@@ -221,7 +221,7 @@ fn harvest_evidence(
         &nonce,
         &node_pk,
         &consensus_pk,
-        &candidate_tx_io_pk,
+        &TxIoPublicKey::try_from(candidate_tx_io_pk.as_slice())?,
     ));
     Ok((response.evidence, binding))
 }
