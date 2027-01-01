@@ -12,6 +12,7 @@
 //! [`crate::generate_evidence`] or [`crate::verify_evidence_with_policy`].
 
 use crate::manifest::NetworkId;
+pub use seismic_key_types::TxIoPublicKey;
 use sha2::{Digest, Sha256};
 
 /// Digest of [`root_key_request_binding`]: what the requester's quote covers,
@@ -76,7 +77,7 @@ pub fn root_key_response_binding(
     hasher.finalize().into()
 }
 /// Binding for TxSeismic tx_io public key evidence.
-pub fn tx_io_binding(network_id: &NetworkId, tx_io_pk: &[u8], epoch: u64) -> [u8; 32] {
+pub fn tx_io_binding(network_id: &NetworkId, tx_io_pk: &TxIoPublicKey, epoch: u64) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-tx-io-v1:");
     hasher.update(network_id.as_bytes());
@@ -133,7 +134,36 @@ pub fn founding_keys_binding(
     harvest_nonce: &[u8; 32],
     summit_node_pk: &[u8; 32],      // ed25519 node identity
     summit_consensus_pk: &[u8; 48], // BLS12-381 MinPk
-    candidate_tx_io_pk: &[u8],      // the candidate root_key's tx_io_pk@0
+    candidate_tx_io_pk: &TxIoPublicKey,
+) -> [u8; 32] {
+    founding_digest(
+        harvest_nonce,
+        summit_node_pk,
+        summit_consensus_pk,
+        candidate_tx_io_pk,
+    )
+}
+
+/// Replay a signed pre-KEM archive without accepting legacy keys in live harvests.
+pub fn legacy_founding_keys_binding(
+    harvest_nonce: &[u8; 32],
+    summit_node_pk: &[u8; 32],
+    summit_consensus_pk: &[u8; 48],
+    candidate_tx_io_pk: &[u8; 33],
+) -> [u8; 32] {
+    founding_digest(
+        harvest_nonce,
+        summit_node_pk,
+        summit_consensus_pk,
+        candidate_tx_io_pk,
+    )
+}
+
+fn founding_digest(
+    harvest_nonce: &[u8; 32],
+    summit_node_pk: &[u8; 32],
+    summit_consensus_pk: &[u8; 48],
+    candidate_tx_io_pk: &[u8],
 ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"seismic-founding-keys-v1:");
@@ -164,15 +194,14 @@ mod tests {
         let network_id = NetworkId::from_bytes([0x11; 32]);
         let nonce = [0x33; 32];
 
-        let mut tx_io_pk = [0x22; 33];
-        tx_io_pk[0] = 0x02;
+        let tx_io_pk = TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]);
         let encapsulation_key = [0x44; 1184];
         let kem_ciphertext = [0x55; 1088];
         let request = root_key_request_binding(&network_id, &nonce, &encapsulation_key);
 
         assert_eq!(
             hex::encode(tx_io_binding(&network_id, &tx_io_pk, 7)),
-            "226d77df41e0a51c6173fdbc58df2302aeea627a9051c051afc861ebc4a16f46"
+            "edd43484e9c02398fbf5450d0f8afca811d818df7578f56e5469b1438469d463"
         );
         assert_eq!(
             hex::encode(request.as_bytes()),
@@ -197,7 +226,7 @@ mod tests {
                 &[0x99; 48],
                 &tx_io_pk
             )),
-            "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38"
+            "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a"
         );
     }
 
@@ -226,7 +255,7 @@ mod tests {
     fn bindings_diverge_across_harvests() {
         let node_pk = [0x88; 32];
         let consensus_pk = [0x99; 48];
-        let tx_io_pk = [0x02; 33];
+        let tx_io_pk = TxIoPublicKey::from([0x02; TxIoPublicKey::LEN]);
 
         let harvest_a = founding_keys_binding(&[0xAA; 32], &node_pk, &consensus_pk, &tx_io_pk);
         let harvest_b = founding_keys_binding(&[0xBB; 32], &node_pk, &consensus_pk, &tx_io_pk);

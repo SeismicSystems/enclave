@@ -1,0 +1,22 @@
+[package]
+name = "seismic-key-types"
+edition.workspace = true
+version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+description = "Fixed-width public keys shared by Seismic wire protocols"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_bytes.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+ciborium.workspace = true

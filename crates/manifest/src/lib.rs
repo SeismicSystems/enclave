@@ -17,6 +17,7 @@
 
 pub use seismic_network_manifest::{
     EthManifest, ManifestError, MeasurementsManifest, NetworkId, NetworkManifestV1, SummitManifest,
+    TxIoPublicKey,
 };
 use serde_json::json;
 

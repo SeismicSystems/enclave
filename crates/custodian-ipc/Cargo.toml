@@ -13,6 +13,7 @@ description = "Wire protocol, client, and server for the Seismic custodian Unix 
 workspace = true
 
 [dependencies]
+seismic-key-types.workspace = true
 ciborium.workspace = true
 libc.workspace = true
 serde.workspace = true
