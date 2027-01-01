@@ -412,7 +412,7 @@ async fn start_node(label: &'static str, n: u16, peers: Option<Vec<String>>) -> 
 }
 
 /// Fetch a node's `tx_io_pk` at epoch 0 straight from its custodian socket.
-async fn tx_io_pk(node: &NodePair) -> Vec<u8> {
+async fn tx_io_pk(node: &NodePair) -> seismic_custodian_ipc::TxIoPublicKey {
     let mut custodian = CustodianClient::connect(&node.socket)
         .await
         .unwrap_or_else(|e| panic!("connect to {} custodian: {e}", node.label));

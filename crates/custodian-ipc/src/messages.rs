@@ -212,9 +212,8 @@ impl fmt::Debug for TxIoSecretKeyBytes {
 /// Public half of a tx-io keypair, returned to the attestation service.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxIoPublicKeyBytes {
-    /// The KEM encapsulation key, opaque to this crate.
-    #[serde(with = "serde_bytes")]
-    pub pk: Vec<u8>,
+    /// The KEM encapsulation key.
+    pub pk: crate::TxIoPublicKey,
 }
 
 /// Opaque correlation token for one requester-side root-key bootstrap attempt.
@@ -348,11 +347,13 @@ mod tests {
         };
         assert_eq!(rng.ikm, [4; 64]);
 
-        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: vec![5; 33] });
+        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes {
+            pk: [5; crate::TxIoPublicKey::LEN].into(),
+        });
         let Response::TxIoPublicKey(tx_io) = from_cbor(&to_cbor(&response)) else {
             panic!("wrong variant");
         };
-        assert_eq!(tx_io.pk, [5; 33]);
+        assert_eq!(tx_io.pk.as_ref(), [5; crate::TxIoPublicKey::LEN]);
 
         let response = Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([6; 32]),

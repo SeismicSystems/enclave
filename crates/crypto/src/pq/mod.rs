@@ -8,6 +8,7 @@ mod ml_kem;
 
 pub use ml_dsa::MlDsa65;
 pub use ml_kem::MlKem768;
+pub use seismic_key_types::TxIoPublicKey;
 
 use aes_gcm::{Aes256Gcm, Key};
 use subtle::ConstantTimeEq;
@@ -26,6 +27,8 @@ pub type TxKem = MlKem768;
 
 /// The fixed algorithm for the v2 attested root-key exchange.
 pub type RootKeyKem = MlKem768;
+
+const _: () = assert!(TxIoPublicKey::LEN == TxKem::ENCAPSULATION_KEY_LEN);
 
 /// Signing key of [`TxSignatureScheme`].
 pub type TxSigningKey = <TxSignatureScheme as SignatureScheme>::SigningKey;
@@ -155,13 +158,20 @@ impl std::fmt::Debug for SharedSecret {
 #[derive(Clone)]
 pub struct TxIoKeypair {
     secret_key: TxDecapsulationKey,
-    public_key: Vec<u8>,
+    public_key: TxIoPublicKey,
 }
 
 impl TxIoKeypair {
     /// Derives the pair from its 64-byte seed. Same seed, same pair.
     pub fn from_seed(seed: &[u8; 64]) -> Result<Self, CryptoError> {
         let (secret_key, public_key) = TxKem::keypair_from_seed(seed)?;
+        let public_key = TxIoPublicKey::try_from(public_key.as_slice()).map_err(|err| {
+            CryptoError::InvalidLength {
+                field: "tx-io public key",
+                expected: TxIoPublicKey::LEN,
+                actual: err.actual,
+            }
+        })?;
         Ok(Self {
             secret_key,
             public_key,
@@ -178,9 +188,14 @@ impl TxIoKeypair {
         &self.secret_key
     }
 
+    /// Keep only the public half, dropping the decapsulation key.
+    pub fn into_public_key(self) -> TxIoPublicKey {
+        self.public_key
+    }
+
     /// The encoded encapsulation key.
-    pub fn public_key(&self) -> &[u8] {
-        &self.public_key
+    pub fn public_key(&self) -> &[u8; TxIoPublicKey::LEN] {
+        self.public_key.as_array()
     }
 }
 

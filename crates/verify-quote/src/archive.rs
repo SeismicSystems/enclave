@@ -55,7 +55,7 @@
 //! no committed founding carried it, and the one such artifact, this crate's
 //! own real-hardware fixture, was re-encoded offline.
 
-use crate::{QuoteRegisters, QuoteReport, TdxRegisters};
+use crate::{QuoteRegisters, QuoteReport, TdxRegisters, TxIoPublicKey};
 use anyhow::Context as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use seismic_attestation::{
@@ -63,6 +63,38 @@ use seismic_attestation::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Only offline replay can encounter a signed pre-KEM record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArchivedTxIoPublicKey {
+    Current(TxIoPublicKey),
+    Legacy([u8; 33]),
+}
+
+impl AsRef<[u8]> for ArchivedTxIoPublicKey {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Current(key) => key,
+            Self::Legacy(key) => key,
+        }
+    }
+}
+
+impl ArchivedTxIoPublicKey {
+    fn from_hex(encoded: &str) -> anyhow::Result<Self> {
+        let field = "founding archive candidate_tx_io_public_key";
+        match encoded.len() {
+            66 => Ok(Self::Legacy(crate::decode_hex_field(field, encoded)?)),
+            n if n == 2 * TxIoPublicKey::LEN => Ok(Self::Current(TxIoPublicKey::from(
+                crate::decode_hex_field::<{ TxIoPublicKey::LEN }>(field, encoded)?,
+            ))),
+            n => anyhow::bail!(
+                "{field} must be 33 or {} bytes, got {n} hex digits",
+                TxIoPublicKey::LEN
+            ),
+        }
+    }
+}
 
 /// One founding node's archive: the record's claims and the verification
 /// bundle that reproduces the verdict on them.
@@ -76,7 +108,7 @@ pub struct FoundingArchive {
     pub consensus_public_key: [u8; 48],
     /// The `tx_io_pk@0` of the node's candidate `root_key`, as the harvest
     /// endpoint served it.
-    pub candidate_tx_io_public_key: Vec<u8>,
+    pub candidate_tx_io_public_key: ArchivedTxIoPublicKey,
     /// The evidence and everything the verdict on it rested on.
     pub bundle: VerificationBundle,
     /// What that verdict established; a replay has to reproduce it.
@@ -86,12 +118,25 @@ pub struct FoundingArchive {
 impl FoundingArchive {
     /// The 64-byte binding this archive's evidence must commit to.
     pub fn binding(&self) -> [u8; 64] {
-        crate::harvest_binding(
-            &self.harvest_nonce,
-            &self.node_public_key,
-            &self.consensus_public_key,
-            &self.candidate_tx_io_public_key,
-        )
+        use seismic_attestation::bindings::{
+            binding64_from_digest32, legacy_founding_keys_binding,
+        };
+        match &self.candidate_tx_io_public_key {
+            ArchivedTxIoPublicKey::Current(key) => crate::harvest_binding(
+                &self.harvest_nonce,
+                &self.node_public_key,
+                &self.consensus_public_key,
+                key,
+            ),
+            ArchivedTxIoPublicKey::Legacy(key) => {
+                binding64_from_digest32(legacy_founding_keys_binding(
+                    &self.harvest_nonce,
+                    &self.node_public_key,
+                    &self.consensus_public_key,
+                    key,
+                ))
+            }
+        }
     }
 }
 
@@ -257,8 +302,9 @@ impl TryFrom<ArchivedFoundingV1> for FoundingArchive {
                 "consensus_public_key",
                 &archived.consensus_public_key,
             )?,
-            candidate_tx_io_public_key: hex::decode(&archived.candidate_tx_io_public_key)
-                .context("founding archive candidate_tx_io_public_key is not hex")?,
+            candidate_tx_io_public_key: ArchivedTxIoPublicKey::from_hex(
+                &archived.candidate_tx_io_public_key,
+            )?,
             bundle: VerificationBundle {
                 evidence: archived.evidence,
                 verified_at: archived.verified_at,
@@ -497,7 +543,9 @@ pub fn fabricated_archive() -> FoundingArchive {
         harvest_nonce: [0x5a; 32],
         node_public_key: [0x6b; 32],
         consensus_public_key: [0x7c; 48],
-        candidate_tx_io_public_key: vec![0x03; 33],
+        candidate_tx_io_public_key: ArchivedTxIoPublicKey::Current(
+            [0x03; TxIoPublicKey::LEN].into(),
+        ),
         bundle: VerificationBundle {
             evidence: AttestationExchangeMessage::without_attestation(),
             verified_at: FABRICATED_AT,
