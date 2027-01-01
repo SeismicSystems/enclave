@@ -26,7 +26,7 @@ use serde_json::json;
 /// Render once, then let the bytes travel verbatim: `network_id` is a hash of
 /// the file, so any re-rendering downstream would risk naming a different
 /// network.
-pub fn render(manifest: &NetworkManifestV1) -> serde_json::Result<Vec<u8>> {
+pub fn render(manifest: &NetworkManifestV1<impl AsRef<[u8]>>) -> serde_json::Result<Vec<u8>> {
     // Destructured field by field: any future addition or change to
     // NetworkManifestV1 fails to compile here, so whoever makes it updates
     // the rendering below.
@@ -60,7 +60,7 @@ pub fn render(manifest: &NetworkManifestV1) -> serde_json::Result<Vec<u8>> {
             "chain_id": chain_id,
             "genesis_hash": hex_0x(genesis_hash),
         },
-        "founding_tx_io_pk": hex_0x(founding_tx_io_pk),
+        "founding_tx_io_pk": hex_0x(founding_tx_io_pk.as_ref()),
         "manifest_version": manifest_version,
         "measurements": {
             "bootstrap_policy_hash": hex_0x(bootstrap_policy_hash),
