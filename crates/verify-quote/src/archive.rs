@@ -55,7 +55,7 @@
 //! no committed founding carried it, and the one such artifact, this crate's
 //! own real-hardware fixture, was re-encoded offline.
 
-use crate::{QuoteRegisters, QuoteReport, TdxRegisters, TxIoPublicKey};
+use crate::{QuoteRegisters, QuoteReport, TdxRegisters};
 use anyhow::Context as _;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use seismic_attestation::{
@@ -64,37 +64,7 @@ use seismic_attestation::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Only offline replay can encounter a signed pre-KEM record.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ArchivedTxIoPublicKey {
-    Current(TxIoPublicKey),
-    Legacy([u8; 33]),
-}
-
-impl AsRef<[u8]> for ArchivedTxIoPublicKey {
-    fn as_ref(&self) -> &[u8] {
-        match self {
-            Self::Current(key) => key,
-            Self::Legacy(key) => key,
-        }
-    }
-}
-
-impl ArchivedTxIoPublicKey {
-    fn from_hex(encoded: &str) -> anyhow::Result<Self> {
-        let field = "founding archive candidate_tx_io_public_key";
-        match encoded.len() {
-            66 => Ok(Self::Legacy(crate::decode_hex_field(field, encoded)?)),
-            n if n == 2 * TxIoPublicKey::LEN => Ok(Self::Current(TxIoPublicKey::from(
-                crate::decode_hex_field::<{ TxIoPublicKey::LEN }>(field, encoded)?,
-            ))),
-            n => anyhow::bail!(
-                "{field} must be 33 or {} bytes, got {n} hex digits",
-                TxIoPublicKey::LEN
-            ),
-        }
-    }
-}
+pub use seismic_attestation::manifest::ArchivedTxIoPublicKey;
 
 /// One founding node's archive: the record's claims and the verification
 /// bundle that reproduces the verdict on them.
@@ -304,7 +274,8 @@ impl TryFrom<ArchivedFoundingV1> for FoundingArchive {
             )?,
             candidate_tx_io_public_key: ArchivedTxIoPublicKey::from_hex(
                 &archived.candidate_tx_io_public_key,
-            )?,
+            )
+            .map_err(|err| anyhow::anyhow!("founding archive candidate_tx_io_public_key: {err}"))?,
             bundle: VerificationBundle {
                 evidence: archived.evidence,
                 verified_at: archived.verified_at,
@@ -544,7 +515,7 @@ pub fn fabricated_archive() -> FoundingArchive {
         node_public_key: [0x6b; 32],
         consensus_public_key: [0x7c; 48],
         candidate_tx_io_public_key: ArchivedTxIoPublicKey::Current(
-            [0x03; TxIoPublicKey::LEN].into(),
+            [0x03; crate::TxIoPublicKey::LEN].into(),
         ),
         bundle: VerificationBundle {
             evidence: AttestationExchangeMessage::without_attestation(),
