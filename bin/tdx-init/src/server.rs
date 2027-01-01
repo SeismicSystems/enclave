@@ -112,6 +112,33 @@ async fn handle_config(State(state): State<AppState>, body: String) -> Result<Re
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_founding_tx_io_pk_of_the_wrong_width_is_a_400() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use seismic_custodian_ipc::TxIoPublicKey;
+        let manifest =
+            include_str!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
+        let (_, key) = manifest.split_once(r#""founding_tx_io_pk": "0x"#).unwrap();
+        let (key, _) = key.split_once('"').unwrap();
+        for len in [33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
+            let network = tdx_init_config::NetworkConfig {
+                manifest_base64: STANDARD.encode(manifest.replace(key, &"03".repeat(len))),
+                reth_genesis_base64: STANDARD.encode("{}"),
+                summit_genesis_base64: STANDARD.encode(""),
+                bootnodes: vec![],
+            };
+            let config = InitConfig {
+                network,
+                node: tdx_init_config::NodeConfig {
+                    external_ip: "203.0.113.1".parse().unwrap(),
+                },
+            };
+            let err = TdxInitError::from(config.validate().unwrap_err());
+            assert!(format!("{err:?}").contains("founding_tx_io_pk"), "{err:?}");
+            assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
     #[tokio::test]
     async fn a_bootnode_with_shell_syntax_is_a_400_and_consumes_nothing() {
         let (config_tx, _config_rx) = oneshot::channel();

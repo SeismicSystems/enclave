@@ -156,7 +156,7 @@ impl InitConfig {
 /// file's `config` section, which lies outside the header. Only the
 /// cross-checked field is parsed: the rest of the schema is reth's.
 pub fn check_reth_genesis(
-    manifest: &NetworkManifestV1,
+    manifest: &NetworkManifestV1<impl AsRef<[u8]>>,
     genesis: &[u8],
 ) -> Result<(), InvalidRethGenesis> {
     #[derive(Deserialize)]
@@ -189,7 +189,7 @@ pub fn check_reth_genesis(
 /// this check as the assembled file does. Only the cross-checked field is
 /// parsed: the rest of the schema is summit's.
 pub fn check_summit_genesis(
-    manifest: &NetworkManifestV1,
+    manifest: &NetworkManifestV1<impl AsRef<[u8]>>,
     genesis: &[u8],
 ) -> Result<(), InvalidSummitGenesis> {
     #[derive(Deserialize)]
@@ -227,7 +227,7 @@ mod tests {
     const FIXTURE: &[u8] =
         include_bytes!("../../network-manifest/fixtures/network-manifest-v1.json");
     const FIXTURE_NETWORK_ID: &str =
-        "0x0a6605bd97ed0e355059c052fb0e00323fd98a2b4081fed31f9db094ac06ba8a";
+        "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc";
     /// The fixture's `eth.chain_id` and `summit.namespace`.
     const CHAIN_ID: u64 = 5124;
     const NAMESPACE: &str = "seismic-devnet-3";

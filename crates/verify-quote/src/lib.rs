@@ -47,7 +47,9 @@ use jsonrpsee::http_client::HttpClientBuilder;
 use seismic_attestation::{
     AttestationType, VerificationBundle, VerifiedEvidence, VerifiedSeismicAttestation,
     VerifyOptions,
-    bindings::{binding64_from_digest32, deploy_verification_binding, founding_keys_binding},
+    bindings::{
+        TxIoPublicKey, binding64_from_digest32, deploy_verification_binding, founding_keys_binding,
+    },
     verify_archived_evidence_with_policy, verify_evidence_with_policy,
 };
 use seismic_attestation_rpc::AttestationRpcClient as _;
@@ -90,8 +92,8 @@ pub struct HarvestRecord {
     pub consensus_public_key: String,
 
     /// The `tx_io_pk@0` of the node's candidate `root_key`, as the harvest
-    /// endpoint read it from the custodian (33-byte compressed SEC1 point,
-    /// hex). Assemble pins one node's in the manifest.
+    /// endpoint read it from the custodian (the encapsulation key, hex).
+    /// Assemble pins one node's in the manifest.
     pub candidate_tx_io_public_key: String,
 
     /// The evidence the harvest endpoint served, verbatim.
@@ -192,12 +194,17 @@ impl QuoteReport {
 
     /// This report as a JSON object.
     pub fn to_json(&self) -> serde_json::Value {
-        let mut object = serde_json::json!({
-            "verified": true,
-            "attestation_type": self.attestation_type().as_str(),
-            "binding": hex::encode(self.binding),
-        });
-        let fields = object.as_object_mut().expect("a report is a JSON object");
+        self.json_fields().into()
+    }
+
+    fn json_fields(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut fields = serde_json::Map::new();
+        fields.insert("verified".into(), true.into());
+        fields.insert(
+            "attestation_type".into(),
+            self.attestation_type().as_str().into(),
+        );
+        fields.insert("binding".into(), hex::encode(self.binding).into());
         match &self.registers {
             QuoteRegisters::AzureTdx(pcrs) => {
                 let pcrs: serde_json::Map<String, serde_json::Value> = pcrs
@@ -210,7 +217,7 @@ impl QuoteReport {
                 fields.insert("registers".to_string(), (**registers).to_json());
             }
         }
-        object
+        fields
     }
 }
 
@@ -275,14 +282,13 @@ impl VerifiedDeploy {
     /// purpose-specific facts of what was checked alongside what the quote
     /// proved.
     pub fn to_json(&self) -> serde_json::Value {
-        let mut object = self.report.to_json();
-        let map = object.as_object_mut().expect("a report is a JSON object");
+        let mut map = self.report.json_fields();
         map.insert("network_id".to_string(), self.network_id.to_string().into());
         map.insert(
             "deployment_nonce".to_string(),
             hex::encode(self.deployment_nonce).into(),
         );
-        object
+        map.into()
     }
 }
 
@@ -308,10 +314,11 @@ pub async fn verify_harvest(
     let node_public_key = decode_hex_field::<32>("node_public_key", &record.node_public_key)?;
     let consensus_public_key =
         decode_hex_field::<48>("consensus_public_key", &record.consensus_public_key)?;
-    let candidate_tx_io_public_key = decode_hex_field::<33>(
-        "candidate_tx_io_public_key",
-        &record.candidate_tx_io_public_key,
-    )?;
+    let candidate_tx_io_public_key =
+        TxIoPublicKey::from(decode_hex_field::<{ TxIoPublicKey::LEN }>(
+            "candidate_tx_io_public_key",
+            &record.candidate_tx_io_public_key,
+        )?);
     let binding = harvest_binding(
         &harvest_nonce,
         &node_public_key,
@@ -327,7 +334,9 @@ pub async fn verify_harvest(
             harvest_nonce,
             node_public_key,
             consensus_public_key,
-            candidate_tx_io_public_key,
+            candidate_tx_io_public_key: archive::ArchivedTxIoPublicKey::Current(
+                candidate_tx_io_public_key,
+            ),
             bundle,
             report: QuoteReport::from_verified(&verified)?,
         },
@@ -432,7 +441,7 @@ pub fn harvest_binding(
     nonce: &[u8; 32],
     node_pk: &[u8; 32],
     consensus_pk: &[u8; 48],
-    candidate_tx_io_pk: &[u8; 33],
+    candidate_tx_io_pk: &TxIoPublicKey,
 ) -> [u8; 64] {
     binding64_from_digest32(founding_keys_binding(
         nonce,
@@ -497,14 +506,16 @@ fn expect_supported(evidence: &AttestationExchangeMessage) -> anyhow::Result<()>
 /// rejected up front, by name.
 fn decode_hex_field<const N: usize>(field: &str, value: &str) -> anyhow::Result<[u8; N]> {
     let bare = value.strip_prefix("0x").unwrap_or(value);
-    let bytes = hex::decode(bare).with_context(|| format!("record {field} is not valid hex"))?;
-    bytes.try_into().map_err(|bytes: Vec<u8>| {
-        anyhow::anyhow!(
-            "record {field} must be {N} bytes ({} hex chars), got {}",
-            N * 2,
-            bytes.len()
-        )
-    })
+    anyhow::ensure!(
+        bare.len() == 2 * N,
+        "record {field} must be {N} bytes ({} hex chars), got {} hex chars",
+        N * 2,
+        bare.len()
+    );
+    let mut bytes = [0; N];
+    hex::decode_to_slice(bare, &mut bytes)
+        .with_context(|| format!("record {field} is not valid hex"))?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -556,13 +567,6 @@ mod tests {
     const NODE_PK_HEX: &str = "8888888888888888888888888888888888888888888888888888888888888888";
     const CONSENSUS_PK_HEX: &str = "999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999";
     const TX_IO_PK_HEX: &str = "022222222222222222222222222222222222222222222222222222222222222222";
-
-    /// [`TX_IO_PK_HEX`] as bytes, the tx-io key the frozen vectors bind.
-    const TX_IO_PK: [u8; 33] = {
-        let mut pk = [0x22; 33];
-        pk[0] = 0x02;
-        pk
-    };
 
     /// A policy that parses. Its measurements never get checked in the
     /// fabricated cases: those fail before verification, which is the point —
@@ -864,14 +868,27 @@ mod tests {
     /// One job, one binding: a quote from a platform whose measurements this
     /// policy format cannot pin is rejected without any collateral fetching.
     #[tokio::test]
+    async fn live_harvest_rejects_old_or_truncated_keys_before_verification() {
+        for len in [33, TxIoPublicKey::LEN - 1, TxIoPublicKey::LEN + 1] {
+            let mut input = record(&record_json(NO_ATTESTATION));
+            input.candidate_tx_io_public_key = "aa".repeat(len);
+            let err = verify_harvest(input, policy(VALID_POLICY), None)
+                .await
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("candidate_tx_io_public_key"),
+                "{err}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn non_azure_evidence_is_rejected() {
-        let error = verify_harvest(
-            record(&record_json(NO_ATTESTATION)),
-            policy(VALID_POLICY),
-            None,
-        )
-        .await
-        .unwrap_err();
+        let mut input = record(&record_json(NO_ATTESTATION));
+        input.candidate_tx_io_public_key = "22".repeat(TxIoPublicKey::LEN);
+        let error = verify_harvest(input, policy(VALID_POLICY), None)
+            .await
+            .unwrap_err();
         assert!(
             format!("{error:#}").contains("expected azure-tdx or gcp-tdx evidence"),
             "{error:#}"
@@ -912,10 +929,15 @@ mod tests {
     /// zero-padded to 64 bytes.
     #[test]
     fn bindings_match_frozen_vectors() {
-        let harvest = harvest_binding(&[0x77; 32], &[0x88; 32], &[0x99; 48], &TX_IO_PK);
+        let harvest = harvest_binding(
+            &[0x77; 32],
+            &[0x88; 32],
+            &[0x99; 48],
+            &TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]),
+        );
         assert_eq!(
             hex::encode(&harvest[..32]),
-            "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38"
+            "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a"
         );
         assert_eq!(&harvest[32..], &[0u8; 32]);
 
@@ -979,12 +1001,8 @@ mod tests {
             archive.consensus_public_key
         );
         assert_eq!(
-            decode_hex_field::<33>(
-                "candidate_tx_io_public_key",
-                &record.candidate_tx_io_public_key
-            )
-            .unwrap(),
-            archive.candidate_tx_io_public_key
+            hex::decode(&record.candidate_tx_io_public_key).unwrap(),
+            archive.candidate_tx_io_public_key.as_ref()
         );
         assert_eq!(
             record.evidence.attestation_type(),
@@ -995,7 +1013,12 @@ mod tests {
     #[test]
     fn report_carries_every_quoted_register() {
         let verified = VerifiedAzureAttestation {
-            binding: harvest_binding(&[0x77; 32], &[0x88; 32], &[0x99; 48], &TX_IO_PK),
+            binding: harvest_binding(
+                &[0x77; 32],
+                &[0x88; 32],
+                &[0x99; 48],
+                &TxIoPublicKey::from([0x22; TxIoPublicKey::LEN]),
+            ),
             guest_measurements: AzureGuestMeasurements {
                 pcrs: HashMap::from([(11, [0xbb; 32]), (4, [0x44; 32]), (9, [0x99; 32])]),
             },
@@ -1010,7 +1033,7 @@ mod tests {
         assert_eq!(
             report["binding"],
             format!(
-                "e0f462f8dfb2eb5059b9e9824ba2f1853a9c9487d86680dee26aa19977c46c38{}",
+                "77eb09b1d361cd05d938f441ee0c558011cd8508362af4d0a3f03efd8d45d61a{}",
                 "00".repeat(32)
             )
         );

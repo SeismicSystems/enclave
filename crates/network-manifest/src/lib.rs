@@ -20,6 +20,9 @@
 //! (2-space indent, key-sorted, single trailing newline); the parser accepts
 //! any key order — ordering matters only because the bytes are hashed.
 
+mod archive;
+pub use archive::{ArchivedNetworkManifestV1, ArchivedTxIoPublicKey};
+pub use seismic_key_types::TxIoPublicKey;
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -103,7 +106,8 @@ impl fmt::Debug for NetworkId {
 /// change the id.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct NetworkManifestV1 {
+#[serde(bound(deserialize = "K: ManifestKey"))]
+pub struct NetworkManifestV1<K = TxIoPublicKey> {
     pub manifest_version: u64,
     /// Human label; intentionally part of the hash (intent is identity).
     pub name: String,
@@ -123,11 +127,9 @@ pub struct NetworkManifestV1 {
     /// It is the founding key, never "the current key": later epochs and root
     /// versions are anchored elsewhere.
     ///
-    /// 33-byte compressed SEC1 secp256k1 point. Only the encoding is checked,
-    /// here and in the custodian, which compares bytes: a pin that is not a
-    /// curve point matches no candidate.
-    #[serde(deserialize_with = "compressed_secp256k1_point")]
-    pub founding_tx_io_pk: [u8; 33],
+    /// Reject wrong-width pins before any founder can discard its candidate.
+    #[serde(deserialize_with = "hex_tx_io_pk")]
+    pub founding_tx_io_pk: K,
 }
 
 /// Execution-layer (reth) identity.
@@ -215,6 +217,18 @@ impl NetworkManifestV1 {
     /// bytes via [`NetworkId::from_manifest_bytes`] — never from a
     /// re-serialization of the parsed value.
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse(bytes)
+    }
+
+    /// Read historical deployments for offline replay. Node configuration
+    /// always calls `from_json_bytes`, which only produces a current pin.
+    pub fn from_archived_json_bytes(
+        bytes: &[u8],
+    ) -> Result<ArchivedNetworkManifestV1, ManifestError> {
+        Self::parse(bytes)
+    }
+
+    fn parse<K: ManifestKey>(bytes: &[u8]) -> Result<NetworkManifestV1<K>, ManifestError> {
         // Probe the version before the strict parse: a future-version manifest
         // carries fields this schema doesn't know, and "unsupported
         // manifest_version 2" is the actionable error, not "unknown field".
@@ -256,17 +270,43 @@ fn hex_20<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 20], D::Err
     decode_fixed_hex(deserializer)
 }
 
-fn compressed_secp256k1_point<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<[u8; 33], D::Error> {
-    let bytes: [u8; 33] = decode_fixed_hex(deserializer)?;
-    if !matches!(bytes[0], 0x02 | 0x03) {
-        return Err(serde::de::Error::custom(format!(
-            "expected a compressed secp256k1 point (0x02 or 0x03 prefix), got prefix {:#04x}",
-            bytes[0]
-        )));
+trait ManifestKey: Sized {
+    fn decode(digits: &str) -> Result<Self, String>;
+}
+
+impl ManifestKey for TxIoPublicKey {
+    fn decode(digits: &str) -> Result<Self, String> {
+        current_key(digits)
     }
-    Ok(bytes)
+}
+
+impl ManifestKey for ArchivedTxIoPublicKey {
+    fn decode(digits: &str) -> Result<Self, String> {
+        Self::from_hex(digits)
+    }
+}
+
+fn hex_tx_io_pk<'de, D: Deserializer<'de>, K: ManifestKey>(deserializer: D) -> Result<K, D::Error> {
+    let s = String::deserialize(deserializer)?;
+    let digits = s
+        .strip_prefix("0x")
+        .ok_or_else(|| serde::de::Error::custom("founding_tx_io_pk must be 0x-prefixed hex"))?;
+    K::decode(digits).map_err(serde::de::Error::custom)
+}
+
+fn current_key(digits: &str) -> Result<TxIoPublicKey, String> {
+    if digits.len() != 2 * TxIoPublicKey::LEN {
+        return Err(format!(
+            "founding_tx_io_pk must be {} bytes ({} hex digits), got {} hex digits",
+            TxIoPublicKey::LEN,
+            2 * TxIoPublicKey::LEN,
+            digits.len()
+        ));
+    }
+    let mut key = [0; TxIoPublicKey::LEN];
+    hex::decode_to_slice(digits, &mut key)
+        .map_err(|err| format!("invalid founding_tx_io_pk: {err}"))?;
+    Ok(key.into())
 }
 
 fn decode_fixed_hex<'de, D: Deserializer<'de>, const N: usize>(
@@ -312,9 +352,10 @@ mod tests {
             hex::encode(manifest.measurements.registry),
             "1000000000000000000000000000000000000001"
         );
+        // The key itself is long; pinned by its SHA-256.
         assert_eq!(
-            hex::encode(manifest.founding_tx_io_pk),
-            "03f39b46b20d0f2f9c8d45206d6c1cdf8a3332c7b7b96dad5c1f0d0051585d7329"
+            hex::encode(Sha256::digest(&manifest.founding_tx_io_pk)),
+            "214b4332a08256933cc491c4c409ec51ec6119e74ff7b691799b65cc3f765ad7"
         );
 
         // Stable vector: sha256sum of the fixture file. Display is the
@@ -322,7 +363,7 @@ mod tests {
         let network_id = NetworkId::from_manifest_bytes(FIXTURE);
         assert_eq!(
             network_id.to_string(),
-            "0x0a6605bd97ed0e355059c052fb0e00323fd98a2b4081fed31f9db094ac06ba8a"
+            "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc"
         );
     }
 
@@ -366,13 +407,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_founding_tx_io_pk_that_is_not_a_compressed_point() {
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x04{}", "ab".repeat(32)).into());
+    fn rejects_a_founding_tx_io_pk_that_is_not_0x_hex() {
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "ab".repeat(33).into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
 
-        let result =
-            parse_mutated(|v| v["founding_tx_io_pk"] = format!("0x02{}", "ab".repeat(31)).into());
+        let result = parse_mutated(|v| v["founding_tx_io_pk"] = "0xabc".into());
         assert!(matches!(result, Err(ManifestError::Json(_))));
     }
 

@@ -17,6 +17,7 @@
 
 pub use seismic_network_manifest::{
     EthManifest, ManifestError, MeasurementsManifest, NetworkId, NetworkManifestV1, SummitManifest,
+    TxIoPublicKey,
 };
 use serde_json::json;
 
@@ -25,7 +26,7 @@ use serde_json::json;
 /// Render once, then let the bytes travel verbatim: `network_id` is a hash of
 /// the file, so any re-rendering downstream would risk naming a different
 /// network.
-pub fn render(manifest: &NetworkManifestV1) -> Vec<u8> {
+pub fn render(manifest: &NetworkManifestV1<impl AsRef<[u8]>>) -> serde_json::Result<Vec<u8>> {
     // Destructured field by field: any future addition or change to
     // NetworkManifestV1 fails to compile here, so whoever makes it updates
     // the rendering below.
@@ -59,7 +60,7 @@ pub fn render(manifest: &NetworkManifestV1) -> Vec<u8> {
             "chain_id": chain_id,
             "genesis_hash": hex_0x(genesis_hash),
         },
-        "founding_tx_io_pk": hex_0x(founding_tx_io_pk),
+        "founding_tx_io_pk": hex_0x(founding_tx_io_pk.as_ref()),
         "manifest_version": manifest_version,
         "measurements": {
             "bootstrap_policy_hash": hex_0x(bootstrap_policy_hash),
@@ -72,10 +73,9 @@ pub fn render(manifest: &NetworkManifestV1) -> Vec<u8> {
         },
     });
     sort_keys(&mut value);
-    let mut bytes = serde_json::to_vec_pretty(&value)
-        .expect("a manifest built from parsed values always serializes");
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    bytes
+    Ok(bytes)
 }
 
 /// Put every object's keys in sorted order.
@@ -108,12 +108,12 @@ mod tests {
     const FIXTURE: &[u8] =
         include_bytes!("../../network-manifest/fixtures/network-manifest-v1.json");
     const FIXTURE_NETWORK_ID: &str =
-        "0x0a6605bd97ed0e355059c052fb0e00323fd98a2b4081fed31f9db094ac06ba8a";
+        "0xc596a003ca0cc8bcb9a1e2cccfc6df75d7dd9dd70914fa604548983e053891dc";
 
     #[test]
     fn render_reproduces_fixture_bytes() {
         let manifest = NetworkManifestV1::from_json_bytes(FIXTURE).unwrap();
-        let rendered = render(&manifest);
+        let rendered = render(&manifest).unwrap();
         assert_eq!(std::str::from_utf8(&rendered), std::str::from_utf8(FIXTURE));
         assert_eq!(
             NetworkId::from_manifest_bytes(&rendered).to_string(),
@@ -149,7 +149,7 @@ mod tests {
         };
         for input in [compact, reversed] {
             let manifest = NetworkManifestV1::from_json_bytes(input.as_bytes()).unwrap();
-            assert_eq!(render(&manifest), FIXTURE);
+            assert_eq!(render(&manifest).unwrap(), FIXTURE);
         }
     }
 
@@ -170,7 +170,7 @@ mod tests {
         // back to the same values.
         let mut manifest = NetworkManifestV1::from_json_bytes(FIXTURE).unwrap();
         manifest.name = "réseau \"un\"\ttab".to_string();
-        let rendered = render(&manifest);
+        let rendered = render(&manifest).unwrap();
         assert!(
             std::str::from_utf8(&rendered)
                 .unwrap()

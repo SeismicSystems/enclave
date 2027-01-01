@@ -34,7 +34,7 @@ use rand::{TryRngCore as _, rngs::OsRng};
 use secp256k1::PublicKey;
 use seismic_custodian::{Custodian, EphemeralKeypair, unwrap_root_key};
 use seismic_custodian_ipc::{AdmittedOn, AttemptId};
-use seismic_network_manifest::NetworkManifestV1;
+use seismic_network_manifest::{NetworkManifestV1, TxIoPublicKey};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tracing::info;
@@ -62,7 +62,7 @@ enum RootKeyState {
     /// No root key: the manifest pins another key. Only the bootstrap methods
     /// act, and an install must derive the pin.
     Absent {
-        founding_tx_io_pk: [u8; 33],
+        founding_tx_io_pk: TxIoPublicKey,
         attempt: Option<PendingAttempt>,
     },
     /// Root key held: derivations and wraps are served.
@@ -113,9 +113,12 @@ pub enum CreateAttemptOutcome {
         requester_eph_pk: [u8; 33],
     },
     RootKeyAlreadyPresent,
-    /// The candidate could not be resolved: the manifest is missing or does
-    /// not parse. The candidate is kept, so a later call can resolve it.
+    /// The candidate could not be resolved: the manifest is missing, does
+    /// not parse, or pins a key of the wrong width. The candidate is kept, so
+    /// a later call can resolve it.
     ManifestUnreadable(anyhow::Error),
+    /// No new attempt was created. A candidate whose key could not be derived is retained.
+    KeyGenerationFailed(anyhow::Error),
     /// The manifest pins the candidate, but the LUKS keyfile write failed.
     /// The candidate is kept, so a later call can retry the write.
     LuksKeyfileWriteFailed(anyhow::Error),
@@ -161,7 +164,7 @@ impl CustodianState {
 
     /// A custodian whose candidate the manifest does not pin, awaiting a
     /// root key that derives `founding_tx_io_pk`.
-    pub fn new_awaiting_root_key(founding_tx_io_pk: [u8; 33], luks_keyfile: PathBuf) -> Self {
+    pub fn new_awaiting_root_key(founding_tx_io_pk: TxIoPublicKey, luks_keyfile: PathBuf) -> Self {
         Self {
             inner: Mutex::new(RootKeyState::Absent {
                 founding_tx_io_pk,
@@ -253,18 +256,25 @@ impl CustodianState {
                 Ok(founding_tx_io_pk) => founding_tx_io_pk,
                 Err(e) => return CreateAttemptOutcome::ManifestUnreadable(e),
             };
-            let pinned = candidate.get_tx_io_pk(0).serialize() == founding_tx_io_pk;
+            let pinned = match candidate.get_tx_io_pk(0) {
+                Ok(pk) => pk == founding_tx_io_pk,
+                Err(e) => return CreateAttemptOutcome::KeyGenerationFailed(e.into()),
+            };
             if pinned && let Err(e) = write_luks_keyfile(candidate, &self.luks_keyfile) {
                 return CreateAttemptOutcome::LuksKeyfileWriteFailed(e);
             }
-            let RootKeyState::Candidate { candidate, .. } = std::mem::replace(
+            let previous = std::mem::replace(
                 &mut *state,
                 RootKeyState::Absent {
                     founding_tx_io_pk,
                     attempt: None,
                 },
-            ) else {
-                unreachable!("matched as a candidate above");
+            );
+            let RootKeyState::Candidate { candidate, .. } = previous else {
+                *state = previous;
+                return CreateAttemptOutcome::KeyGenerationFailed(anyhow!(
+                    "candidate state changed"
+                ));
             };
             if pinned {
                 info!("the manifest pins this custodian's candidate: keeping it as the root key");
@@ -281,13 +291,15 @@ impl CustodianState {
         }
 
         match &mut *state {
-            RootKeyState::Candidate { .. } => unreachable!("resolved above"),
+            RootKeyState::Candidate { .. } => {
+                CreateAttemptOutcome::KeyGenerationFailed(anyhow!("unresolved candidate"))
+            }
             RootKeyState::Present { .. } => CreateAttemptOutcome::RootKeyAlreadyPresent,
             RootKeyState::Absent { attempt, .. } => {
                 let mut id = [0u8; 32];
-                OsRng
-                    .try_fill_bytes(&mut id)
-                    .expect("OS RNG must produce an attempt id");
+                if let Err(e) = OsRng.try_fill_bytes(&mut id) {
+                    return CreateAttemptOutcome::KeyGenerationFailed(e.into());
+                }
                 let eph = EphemeralKeypair::generate();
                 let requester_eph_pk = eph.pk_compressed();
                 let id = AttemptId(id);
@@ -329,7 +341,7 @@ impl CustodianState {
                 founding_tx_io_pk,
                 attempt,
             } => match attempt.take_if(|pending| pending.id == attempt_id) {
-                Some(pending) => (*founding_tx_io_pk, pending),
+                Some(pending) => (founding_tx_io_pk.clone(), pending),
                 None => return InstallOutcome::UnknownAttempt,
             },
         };
@@ -352,8 +364,10 @@ impl CustodianState {
             Err(e) => return InstallOutcome::InstallFailed(e),
         };
         let custodian = Custodian::new(root_key);
-        if custodian.get_tx_io_pk(0).serialize() != founding_tx_io_pk {
-            return InstallOutcome::NotPinned;
+        match custodian.get_tx_io_pk(0) {
+            Ok(pk) if pk != founding_tx_io_pk => return InstallOutcome::NotPinned,
+            Err(e) => return InstallOutcome::InstallFailed(e.into()),
+            Ok(_) => {}
         }
         // The handoff precedes the transition: a present root key always
         // implies the LUKS keyfile has been written.
@@ -378,7 +392,7 @@ impl CustodianState {
 /// The manifest's pin on `root_key`, read from the bytes tdx-init wrote.
 /// tdx-init validated them at POST time; the strict parse here is what lets
 /// this process rely on nothing but the file.
-fn read_founding_tx_io_pk(manifest_path: &Path) -> Result<[u8; 33]> {
+fn read_founding_tx_io_pk(manifest_path: &Path) -> Result<TxIoPublicKey> {
     let bytes = std::fs::read(manifest_path)
         .with_context(|| format!("reading the network manifest {}", manifest_path.display()))?;
     let manifest = NetworkManifestV1::from_json_bytes(&bytes)
@@ -410,8 +424,8 @@ mod tests {
     const MANIFEST: &[u8] =
         include_bytes!("../../../crates/network-manifest/fixtures/network-manifest-v1.json");
 
-    fn fixture_founding_tx_io_pk() -> [u8; 33] {
-        Custodian::new(ROOT_KEY).get_tx_io_pk(0).serialize()
+    fn fixture_founding_tx_io_pk() -> TxIoPublicKey {
+        Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap()
     }
 
     fn tmp_luks() -> (tempfile::TempDir, PathBuf) {
@@ -533,9 +547,9 @@ mod tests {
         // Both custodians now derive identical purpose keys, and the install
         // wrote the LUKS handoff.
         let installed_sk = state
-            .with_custodian(|c| c.get_tx_io_sk(0))
+            .with_custodian(|c| c.get_tx_io_sk(0).unwrap())
             .expect("root key present");
-        assert_eq!(installed_sk, responder.get_tx_io_sk(0));
+        assert_eq!(installed_sk, responder.get_tx_io_sk(0).unwrap());
         assert_luks_keyfile(&luks);
     }
 
@@ -673,6 +687,47 @@ mod tests {
         assert_eq!(manifest.founding_tx_io_pk, fixture_founding_tx_io_pk());
     }
 
+    /// A pre-KEM manifest pins a 33-byte secp256k1 point, which still parses.
+    /// It must not resolve the candidate (to "not pinned", discarding it):
+    /// the custodian reports the manifest and keeps the candidate.
+    #[test]
+    fn a_pin_of_the_wrong_width_is_reported_and_keeps_the_candidate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = configured_candidate(ROOT_KEY, dir.path());
+        let manifest_path = dir.path().join("network-manifest.json");
+        let pinned = hex::encode(fixture_founding_tx_io_pk());
+        let fixture = std::str::from_utf8(MANIFEST).expect("fixture is UTF-8");
+        assert!(fixture.contains(&pinned));
+
+        for wrong in [
+            format!("03{}", "ab".repeat(32)),
+            pinned[..pinned.len() - 2].to_string(),
+            format!("{pinned}00"),
+        ] {
+            std::fs::write(&manifest_path, fixture.replace(&pinned, &wrong)).unwrap();
+            let CreateAttemptOutcome::ManifestUnreadable(error) = state.create_bootstrap_attempt()
+            else {
+                panic!(
+                    "a {}-byte pin must not resolve the candidate",
+                    wrong.len() / 2
+                );
+            };
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("founding_tx_io_pk")
+                    && message.contains(&format!("got {} hex digits", wrong.len())),
+                "{message}"
+            );
+        }
+
+        // Still a candidate: the corrected manifest resolves it.
+        std::fs::write(&manifest_path, MANIFEST).unwrap();
+        assert!(matches!(
+            state.create_bootstrap_attempt(),
+            CreateAttemptOutcome::RootKeyAlreadyPresent
+        ));
+    }
+
     #[test]
     fn a_candidate_serves_nothing() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -722,7 +777,7 @@ mod tests {
         ));
         assert_luks_keyfile(&dir.path().join("luks-keys"));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0).serialize()),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(wraps_on_founding_policy(&state));
@@ -774,7 +829,7 @@ mod tests {
             InstallOutcome::Installed
         ));
         assert_eq!(
-            state.with_custodian(|c| c.get_tx_io_pk(0).serialize()),
+            state.with_custodian(|c| c.get_tx_io_pk(0).unwrap()),
             Some(fixture_founding_tx_io_pk())
         );
         assert!(!wraps_on_founding_policy(&state));

@@ -13,6 +13,7 @@ description = "Seismic attestation evidence types and policy checks"
 workspace = true
 
 [dependencies]
+seismic-key-types.workspace = true
 tracing.workspace = true
 hex.workspace = true
 seismic-network-manifest.workspace = true

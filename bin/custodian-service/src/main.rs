@@ -81,9 +81,11 @@ fn main() -> Result<()> {
     candidate_tx_io_pk::remove_stale(candidate_tx_io_pk_path)
         .with_context(|| format!("removing the stale {}", candidate_tx_io_pk_path.display()))?;
     let candidate = Custodian::mint()?;
-    let tx_io_pk = candidate.get_tx_io_pk(0).serialize();
+    let tx_io_pk = candidate
+        .get_tx_io_pk(0)
+        .context("deriving the candidate transaction key")?;
     info!(
-        tx_io_pk = %hex::encode(tx_io_pk),
+        tx_io_pk = %hex::encode(&tx_io_pk),
         "minted a candidate root key; awaiting the manifest's pin"
     );
     candidate_tx_io_pk::write(candidate_tx_io_pk_path, &tx_io_pk)
@@ -95,8 +97,7 @@ fn main() -> Result<()> {
         .with_context(|| format!("binding custodian socket {}", args.socket.display()))?;
     serve(listener, acl, move |request| {
         dispatch::dispatch(&state, request)
-    });
-    unreachable!("the custodian accept loop never returns");
+    })
 }
 
 /// Defense in depth: nothing dumps the custodian's memory today, but this

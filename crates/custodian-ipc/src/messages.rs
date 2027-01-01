@@ -3,7 +3,7 @@
 //! Everything crosses the wire as raw bytes — fixed-size arrays for keys and
 //! digests, `Vec<u8>` for variable-length blobs — tagged `serde_bytes` so CBOR
 //! encodes them as native byte strings. Callers convert to typed keys
-//! (`secp256k1`, `aes-gcm`, `seismic_crypto::RngIkm`) at their own boundary;
+//! (`seismic_crypto::pq`, `aes-gcm`, `seismic_crypto::RngIkm`) at their own boundary;
 //! see the crate-level boundary rule.
 //!
 //! Key-fetch methods are deliberately one-per-purpose, never bundled: the
@@ -23,7 +23,7 @@ pub enum Request {
     Ping,
 
     // ==================== Purpose-key access ====================
-    /// Derive this epoch's tx-io ECDH secret key (TxSeismic calldata
+    /// Derive this epoch's tx-io KEM secret key (TxSeismic calldata
     /// encryption); the caller derives the public key from it. Epochs are
     /// fixed at 0 until a consensus-driven manual rotation exists; same for
     /// the other purposes below.
@@ -189,14 +189,15 @@ impl Response {
     }
 }
 
-/// secp256k1 tx-io secret key as raw bytes. Zeroized on drop.
+/// tx-io KEM secret key as its 64-byte key-generation seed. Zeroized on drop.
 ///
-/// Only the secret half crosses the wire: the caller derives the public key
-/// from it, so a mismatched pair is unrepresentable.
+/// Only the seed crosses the wire: the caller expands it into the key pair
+/// (`seismic_crypto::pq::TxKem::keypair_from_seed`), so a mismatched pair is
+/// unrepresentable.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct TxIoSecretKeyBytes {
     #[serde(with = "serde_bytes")]
-    pub sk: [u8; 32],
+    pub sk: [u8; 64],
 }
 
 // Manual Debug so a stray `{:?}` on a response can't log the secret.
@@ -211,9 +212,8 @@ impl fmt::Debug for TxIoSecretKeyBytes {
 /// Public half of a tx-io keypair, returned to the attestation service.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TxIoPublicKeyBytes {
-    /// 33-byte compressed SEC1 public key.
-    #[serde(with = "serde_bytes")]
-    pub pk: [u8; 33],
+    /// The KEM encapsulation key.
+    pub pk: crate::TxIoPublicKey,
 }
 
 /// Opaque correlation token for one requester-side root-key bootstrap attempt.
@@ -329,11 +329,11 @@ mod tests {
 
     #[test]
     fn response_roundtrips() {
-        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [1; 32] });
+        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [1; 64] });
         let Response::TxIoSecretKey(keys) = from_cbor(&to_cbor(&response)) else {
             panic!("wrong variant");
         };
-        assert_eq!(keys.sk, [1; 32]);
+        assert_eq!(keys.sk, [1; 64]);
 
         let response = Response::SnapshotKey(SnapshotKeyBytes { key: [3; 32] });
         let Response::SnapshotKey(snapshot) = from_cbor(&to_cbor(&response)) else {
@@ -347,11 +347,13 @@ mod tests {
         };
         assert_eq!(rng.ikm, [4; 64]);
 
-        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: [5; 33] });
+        let response = Response::TxIoPublicKey(TxIoPublicKeyBytes {
+            pk: [5; crate::TxIoPublicKey::LEN].into(),
+        });
         let Response::TxIoPublicKey(tx_io) = from_cbor(&to_cbor(&response)) else {
             panic!("wrong variant");
         };
-        assert_eq!(tx_io.pk, [5; 33]);
+        assert_eq!(tx_io.pk.as_ref(), [5; crate::TxIoPublicKey::LEN]);
 
         let response = Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
             attempt_id: AttemptId([6; 32]),
@@ -416,7 +418,7 @@ mod tests {
 
     #[test]
     fn response_kind_is_payload_free() {
-        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [0xA5; 32] });
+        let response = Response::TxIoSecretKey(TxIoSecretKeyBytes { sk: [0xA5; 64] });
         assert_eq!(response.kind(), "tx_io_secret_key");
         assert!(!response.kind().contains("a5"));
 
@@ -429,7 +431,7 @@ mod tests {
 
     #[test]
     fn secret_payload_debug_redacts_secrets() {
-        let tx_io = TxIoSecretKeyBytes { sk: [1; 32] };
+        let tx_io = TxIoSecretKeyBytes { sk: [1; 64] };
         let debug = format!("{tx_io:?}");
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("1, 1"), "sk leaked: {debug}");

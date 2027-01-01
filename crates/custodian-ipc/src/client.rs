@@ -217,10 +217,11 @@ mod tests {
 
     #[tokio::test]
     async fn new_methods_map_successful_responses() {
-        let (mut client, server) =
-            scripted_client(Response::TxIoPublicKey(TxIoPublicKeyBytes { pk: [2; 33] }));
+        let (mut client, server) = scripted_client(Response::TxIoPublicKey(TxIoPublicKeyBytes {
+            pk: [2; crate::TxIoPublicKey::LEN].into(),
+        }));
         let public_key = client.get_tx_io_public_key(7).await.expect("public key");
-        assert_eq!(public_key.pk, [2; 33]);
+        assert_eq!(public_key.pk.as_ref(), [2; crate::TxIoPublicKey::LEN]);
         assert!(matches!(
             server.await.expect("server task"),
             Request::GetTxIoPublicKey { epoch: 7 }
@@ -296,7 +297,7 @@ mod tests {
     #[tokio::test]
     async fn unexpected_response_reports_only_its_kind() {
         let (mut client, server) = scripted_client(Response::TxIoSecretKey(TxIoSecretKeyBytes {
-            sk: [0xA5; 32],
+            sk: [0xA5; 64],
         }));
         let error = client
             .get_tx_io_public_key(0)

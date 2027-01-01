@@ -16,6 +16,23 @@ use seismic_custodian_ipc::{
 };
 use tracing::{error, info, warn};
 
+// Keep backend errors in the service. Never send key material or diagnostics over IPC.
+fn derive(
+    state: &CustodianState,
+    f: impl FnOnce(&Custodian) -> anyhow::Result<Response>,
+) -> Response {
+    match state.with_custodian(f) {
+        None => Response::RootKeyAbsent,
+        Some(Ok(response)) => response,
+        Some(Err(error)) => {
+            error!(?error, "purpose key derivation failed");
+            Response::Error {
+                message: "purpose key derivation failed".into(),
+            }
+        }
+    }
+}
+
 /// Map one ACL-authorized socket request onto the custodian state.
 ///
 /// One outcome is process-fatal: an installed root key whose LUKS keyfile
@@ -23,34 +40,26 @@ use tracing::{error, info, warn};
 pub fn dispatch(state: &CustodianState, request: Request) -> Response {
     match request {
         Request::Ping => Response::Pong,
-        Request::GetTxIoSecretKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::TxIoSecretKey(TxIoSecretKeyBytes {
-                    sk: custodian.get_tx_io_sk(epoch).secret_bytes(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetTxIoPublicKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::TxIoPublicKey(TxIoPublicKeyBytes {
-                    pk: custodian.get_tx_io_pk(epoch).serialize(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetRngIkm { epoch } => state
-            .with_custodian(|custodian| {
-                Response::RngIkm(RngIkmBytes {
-                    ikm: *custodian.get_rng_ikm(epoch).as_bytes(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
-        Request::GetSnapshotKey { epoch } => state
-            .with_custodian(|custodian| {
-                Response::SnapshotKey(SnapshotKeyBytes {
-                    key: custodian.get_snapshot_key(epoch).into(),
-                })
-            })
-            .unwrap_or(Response::RootKeyAbsent),
+        Request::GetTxIoSecretKey { epoch } => derive(state, |c| {
+            Ok(Response::TxIoSecretKey(TxIoSecretKeyBytes {
+                sk: *c.get_tx_io_sk(epoch)?.as_bytes(),
+            }))
+        }),
+        Request::GetTxIoPublicKey { epoch } => derive(state, |c| {
+            Ok(Response::TxIoPublicKey(TxIoPublicKeyBytes {
+                pk: c.get_tx_io_pk(epoch)?,
+            }))
+        }),
+        Request::GetRngIkm { epoch } => derive(state, |c| {
+            Ok(Response::RngIkm(RngIkmBytes {
+                ikm: *c.get_rng_ikm(epoch)?.as_bytes(),
+            }))
+        }),
+        Request::GetSnapshotKey { epoch } => derive(state, |c| {
+            Ok(Response::SnapshotKey(SnapshotKeyBytes {
+                key: c.get_snapshot_key(epoch)?.into(),
+            }))
+        }),
         Request::CreateRootKeyBootstrapAttempt => match state.create_bootstrap_attempt() {
             CreateAttemptOutcome::Created {
                 attempt_id,
@@ -63,6 +72,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
                 })
             }
             CreateAttemptOutcome::RootKeyAlreadyPresent => Response::RootKeyAlreadyPresent,
+            CreateAttemptOutcome::KeyGenerationFailed(error) => {
+                error!(?error, "bootstrap key generation failed");
+                Response::Error {
+                    message: "bootstrap key generation failed".into(),
+                }
+            }
             CreateAttemptOutcome::ManifestUnreadable(error) => {
                 warn!(
                     ?error,
@@ -198,7 +213,7 @@ mod tests {
     }
 
     fn awaiting(luks_keyfile: &Path) -> CustodianState {
-        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0).serialize();
+        let founding_tx_io_pk = Custodian::new(ROOT_KEY).get_tx_io_pk(0).unwrap();
         CustodianState::new_awaiting_root_key(founding_tx_io_pk, luks_keyfile.to_path_buf())
     }
 
@@ -213,26 +228,26 @@ mod tests {
         else {
             panic!("expected tx-io secret key");
         };
-        assert_eq!(tx_io.sk, custodian.get_tx_io_sk(0).secret_bytes());
+        assert_eq!(tx_io.sk, *custodian.get_tx_io_sk(0).unwrap().as_bytes());
 
         let Response::TxIoPublicKey(tx_io_public) =
             dispatch(&state, Request::GetTxIoPublicKey { epoch: 0 })
         else {
             panic!("expected tx-io public key");
         };
-        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0).serialize());
+        assert_eq!(tx_io_public.pk, custodian.get_tx_io_pk(0).unwrap());
 
         let Response::RngIkm(rng) = dispatch(&state, Request::GetRngIkm { epoch: 0 }) else {
             panic!("expected rng ikm");
         };
-        assert_eq!(&rng.ikm, custodian.get_rng_ikm(0).as_bytes());
+        assert_eq!(&rng.ikm, custodian.get_rng_ikm(0).unwrap().as_bytes());
 
         let Response::SnapshotKey(snapshot) =
             dispatch(&state, Request::GetSnapshotKey { epoch: 0 })
         else {
             panic!("expected snapshot key");
         };
-        let expected: [u8; 32] = custodian.get_snapshot_key(0).into();
+        let expected: [u8; 32] = custodian.get_snapshot_key(0).unwrap().into();
         assert_eq!(snapshot.key, expected);
     }
 
@@ -304,7 +319,7 @@ mod tests {
         };
         assert_eq!(
             joiner_keys.sk,
-            Custodian::new(ROOT_KEY).get_tx_io_sk(0).secret_bytes()
+            *Custodian::new(ROOT_KEY).get_tx_io_sk(0).unwrap().as_bytes()
         );
 
         // ...and wrote the LUKS keyfile on install: 64 bytes, mode 0400.

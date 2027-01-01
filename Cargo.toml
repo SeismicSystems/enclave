@@ -14,6 +14,7 @@ members = [
     "crates/crypto",
     "crates/custodian",
     "crates/custodian-ipc",
+    "crates/key-types",
     "crates/manifest",               # seismic-manifest: the network-manifest renderer
     "crates/measurement-admission",
     "crates/measurement-registry-client",
@@ -46,6 +47,7 @@ seismic-crypto = { path = "crates/crypto" }
 seismic-custodian = { path = "crates/custodian" }
 seismic-custodian-ipc = { path = "crates/custodian-ipc" }
 seismic-custodian-service = { path = "bin/custodian-service" }
+seismic-key-types = { path = "crates/key-types" }
 seismic-measurement-admission = { path = "crates/measurement-admission" }
 seismic-measurement-registry-client = { path = "crates/measurement-registry-client" }
 seismic-network-manifest = { path = "crates/network-manifest" }
