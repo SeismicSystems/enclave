@@ -14,6 +14,10 @@ workspace = true
 
 [dependencies]
 jsonrpsee.workspace = true
-secp256k1.workspace = true
+serde_bytes.workspace = true
+seismic-crypto.workspace = true
 seismic-attestation.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

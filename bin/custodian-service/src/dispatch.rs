@@ -8,7 +8,6 @@
 //! which a joining node acquires its root key.
 
 use crate::state::{CreateAttemptOutcome, CustodianState, InstallOutcome, WrapGate};
-use anyhow::Context as _;
 use seismic_custodian::{Custodian, VerifiedPeerAuthorization};
 use seismic_custodian_ipc::{
     Request, Response, RngIkmBytes, RootKeyBootstrapAttemptBytes, SnapshotKeyBytes,
@@ -63,12 +62,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::CreateRootKeyBootstrapAttempt => match state.create_bootstrap_attempt() {
             CreateAttemptOutcome::Created {
                 attempt_id,
-                requester_eph_pk,
+                encapsulation_key,
             } => {
                 info!("retained a fresh root-key bootstrap attempt");
                 Response::RootKeyBootstrapAttemptCreated(RootKeyBootstrapAttemptBytes {
                     attempt_id,
-                    requester_eph_pk,
+                    encapsulation_key,
                 })
             }
             CreateAttemptOutcome::RootKeyAlreadyPresent => Response::RootKeyAlreadyPresent,
@@ -99,10 +98,10 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         },
         Request::WrapRootKey {
             root_key_request_binding,
-            peer_eph_pk,
+            encapsulation_key,
             admitted_on,
         } => match state.with_custodian_for_wrap(admitted_on, |custodian| {
-            wrap_root_key(custodian, root_key_request_binding, &peer_eph_pk)
+            wrap_root_key(custodian, root_key_request_binding, &encapsulation_key)
         }) {
             WrapGate::RootKeyAbsent => Response::RootKeyAbsent,
             WrapGate::FoundingPolicyRetired => {
@@ -127,12 +126,12 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
         Request::InstallRootKeyFromVerifiedBootstrapResponse {
             attempt_id,
             root_key_request_binding,
-            responder_eph_pk,
+            kem_ciphertext,
             wrapped_root_key,
         } => match state.install_root_key(
             attempt_id,
             root_key_request_binding,
-            responder_eph_pk,
+            &kem_ciphertext,
             &wrapped_root_key,
         ) {
             InstallOutcome::Installed => {
@@ -177,16 +176,14 @@ pub fn dispatch(state: &CustodianState, request: Request) -> Response {
 fn wrap_root_key(
     custodian: &Custodian,
     root_key_request_binding: [u8; 32],
-    peer_eph_pk: &[u8; 33],
+    encapsulation_key: &seismic_custodian_ipc::BootstrapPublicKey,
 ) -> anyhow::Result<WrappedRootKeyBytes> {
-    let peer_pk = secp256k1::PublicKey::from_slice(peer_eph_pk)
-        .context("peer_eph_pk is not a valid compressed secp256k1 point")?;
     let auth = VerifiedPeerAuthorization {
         root_key_request_binding,
     };
-    let wrapped = custodian.wrap_root_key_for_peer(&auth, &peer_pk)?;
+    let wrapped = custodian.wrap_root_key_for_peer(&auth, encapsulation_key)?;
     Ok(WrappedRootKeyBytes {
-        responder_eph_pk: wrapped.responder_eph_pk.serialize(),
+        kem_ciphertext: wrapped.kem_ciphertext,
         wrapped: wrapped.wrapped,
     })
 }
@@ -262,7 +259,7 @@ mod tests {
             Request::GetSnapshotKey { epoch: 0 },
             Request::WrapRootKey {
                 root_key_request_binding: BINDING,
-                peer_eph_pk: [0; 33],
+                encapsulation_key: [0; seismic_custodian_ipc::BootstrapPublicKey::LEN].into(),
                 admitted_on: AdmittedOn::LivePolicy,
             },
             Request::RetireFoundingPolicy,
@@ -294,7 +291,7 @@ mod tests {
             &genesis,
             Request::WrapRootKey {
                 root_key_request_binding: BINDING,
-                peer_eph_pk: attempt.requester_eph_pk,
+                encapsulation_key: attempt.encapsulation_key,
                 admitted_on: AdmittedOn::FoundingPolicy,
             },
         ) else {
@@ -305,7 +302,7 @@ mod tests {
             Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id: attempt.attempt_id,
                 root_key_request_binding: BINDING,
-                responder_eph_pk: wrapped.responder_eph_pk,
+                kem_ciphertext: wrapped.kem_ciphertext,
                 wrapped_root_key: wrapped.wrapped,
             },
         );
@@ -344,7 +341,7 @@ mod tests {
             Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id: AttemptId([1; 32]),
                 root_key_request_binding: BINDING,
-                responder_eph_pk: [3; 33],
+                kem_ciphertext: vec![3; 33],
                 wrapped_root_key: vec![4; 60],
             },
         ) else {
@@ -352,8 +349,8 @@ mod tests {
         };
         assert_eq!(message, "no matching bootstrap attempt");
 
-        // A garbage responder point on a live attempt: sanitized failure, no
-        // secp256k1/AEAD detail on the wire.
+        // A legacy-width KEM ciphertext on a live attempt: sanitized failure, no
+        // KEM/AEAD detail on the wire.
         let Response::RootKeyBootstrapAttemptCreated(attempt) =
             dispatch(&joiner, Request::CreateRootKeyBootstrapAttempt)
         else {
@@ -364,7 +361,7 @@ mod tests {
             Request::InstallRootKeyFromVerifiedBootstrapResponse {
                 attempt_id: attempt.attempt_id,
                 root_key_request_binding: BINDING,
-                responder_eph_pk: [0; 33],
+                kem_ciphertext: vec![0; 33],
                 wrapped_root_key: vec![0; 60],
             },
         ) else {
@@ -374,14 +371,14 @@ mod tests {
     }
 
     #[test]
-    fn wrap_root_key_rejects_invalid_peer_point() {
+    fn wrap_root_key_rejects_noncanonical_public_key() {
         let (_dir, luks) = tmp_luks();
         let state = with_root_key(&luks);
         let response = dispatch(
             &state,
             Request::WrapRootKey {
                 root_key_request_binding: [0u8; 32],
-                peer_eph_pk: [0u8; 33],
+                encapsulation_key: [0xff; seismic_custodian_ipc::BootstrapPublicKey::LEN].into(),
                 admitted_on: AdmittedOn::LivePolicy,
             },
         );
@@ -456,7 +453,7 @@ mod tests {
             let wrapped = genesis
                 .wrap_root_key(
                     BINDING,
-                    attempt.requester_eph_pk,
+                    attempt.encapsulation_key.clone(),
                     AdmittedOn::FoundingPolicy,
                 )
                 .await
@@ -466,7 +463,7 @@ mod tests {
                 .install_root_key_from_verified_bootstrap_response(
                     attempt.attempt_id,
                     BINDING,
-                    wrapped.responder_eph_pk,
+                    wrapped.kem_ciphertext,
                     wrapped.wrapped,
                 )
                 .await
@@ -501,7 +498,7 @@ mod tests {
             let error = joiner
                 .wrap_root_key(
                     BINDING,
-                    attempt.requester_eph_pk,
+                    attempt.encapsulation_key,
                     AdmittedOn::FoundingPolicy,
                 )
                 .await
@@ -516,11 +513,15 @@ mod tests {
         async fn the_founding_policy_stays_retired_across_callers() {
             let dir = tempfile::tempdir().expect("tempdir");
             let socket = spawn_host(with_root_key(&dir.path().join("luks-keys")), &dir);
-            let peer_eph_pk = seismic_custodian::EphemeralKeypair::generate().pk_compressed();
+            let encapsulation_key = seismic_custodian::generate_bootstrap_keypair().unwrap().1;
 
             let mut before = CustodianClient::connect(&socket).await.expect("connect");
             before
-                .wrap_root_key(BINDING, peer_eph_pk, AdmittedOn::FoundingPolicy)
+                .wrap_root_key(
+                    BINDING,
+                    encapsulation_key.clone(),
+                    AdmittedOn::FoundingPolicy,
+                )
                 .await
                 .expect("the minting custodian honors the founding policy until retired");
             before
@@ -531,12 +532,16 @@ mod tests {
 
             let mut after = CustodianClient::connect(&socket).await.expect("connect");
             let error = after
-                .wrap_root_key(BINDING, peer_eph_pk, AdmittedOn::FoundingPolicy)
+                .wrap_root_key(
+                    BINDING,
+                    encapsulation_key.clone(),
+                    AdmittedOn::FoundingPolicy,
+                )
                 .await
                 .expect_err("a retired founding policy must stay retired for a new caller");
             assert!(matches!(error, IpcError::FoundingPolicyRetired));
             after
-                .wrap_root_key(BINDING, peer_eph_pk, AdmittedOn::LivePolicy)
+                .wrap_root_key(BINDING, encapsulation_key, AdmittedOn::LivePolicy)
                 .await
                 .expect("live-policy wraps are unaffected");
             after
